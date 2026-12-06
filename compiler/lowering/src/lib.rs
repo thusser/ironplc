@@ -103,6 +103,7 @@ mod spec_requirements {
 mod spec_conformance;
 
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use ironplc_analyzer::symbol_environment::DeclRef;
 use ironplc_analyzer::{CleanAnalysis, MethodOwners};
@@ -115,7 +116,7 @@ use ironplc_dsl::oop::MethodDeclaration;
 pub use program::PartialProgram;
 pub use whole::{lower, parse_policy};
 
-use ironplc_ir::lowered::{ParsePolicy, PouId, ProgramBuilder, VarId};
+use ironplc_ir::lowered::{ParsePolicy, PouId, ProgramBuilder, Stmt, VarId};
 
 /// The body a statement belongs to.
 #[derive(Clone, Copy, Debug)]
@@ -196,6 +197,14 @@ pub struct Lowering<'a> {
     /// The variable of the body of each method whose result is an array or
     /// a structure, which holds the result (REQ-LOW-lowering-187).
     aggregate_results: HashMap<PouId, VarId>,
+    /// What reading a completed initializer needs: for `init`, the
+    /// prologues, and an input a function call omits (REQ-LOW-lowering-210).
+    values: Rc<init::Values>,
+    /// While the statements of a body are lowered, the stores of the value
+    /// of each input of an array, a structure or a function block type a
+    /// call in them omits, which the body's prologue runs
+    /// (REQ-LOW-lowering-211); `None` anywhere else.
+    omitted_inputs: Option<Vec<Stmt>>,
 }
 
 impl<'a> Lowering<'a> {
@@ -213,6 +222,8 @@ impl<'a> Lowering<'a> {
             bodies: HashMap::new(),
             method_owners: MethodOwners::of_library(analysis.library(), analysis.context().types()),
             aggregate_results: HashMap::new(),
+            values: Rc::new(init::Values::of(analysis.context().types())),
+            omitted_inputs: None,
         }
     }
 

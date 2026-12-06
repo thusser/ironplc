@@ -5,7 +5,7 @@ use ironplc_dsl::diagnostic::Diagnostic;
 use ironplc_dsl::textual::{
     Assignment, Expr as AstExpr, ExprKind as AstExprKind, StmtKind as AstStmtKind, Variable,
 };
-use ironplc_ir::lowered::{Expr, Place, Stmt, TypeKind};
+use ironplc_ir::lowered::{Expr, Place, Stmt, TypeId, TypeKind};
 
 use crate::variables::BodyFrame;
 use crate::{Lowered, Lowering, Unlowered};
@@ -37,6 +37,8 @@ impl Lowering<'_> {
             AstStmtKind::Return => Ok(vec![Stmt::return_(SourceSpan::default())]),
             AstStmtKind::FbCall(call) => self.fb_call(frame, call),
             AstStmtKind::MethodCall(call) => self.method_call_statement(frame, call),
+            // Like a method call through `SUPER^`, not lowered yet.
+            AstStmtKind::BaseBodyCall(_) => Err(Unlowered::NotYet),
         }
     }
 
@@ -99,6 +101,14 @@ impl Lowering<'_> {
         value: &AstExpr,
         span: SourceSpan,
     ) -> Lowered<Vec<Stmt>> {
+        // An input of an array, a structure or a function block type that a
+        // call of `SEL` or `MUX` omits, which an arm stores
+        // (REQ-LOW-lowering-211); any other one the analyzer replaced with
+        // its value.
+        if let AstExprKind::OmittedInput(omitted) = &value.kind {
+            let start = omitted.start.as_deref().ok_or(Unlowered::NotYet)?;
+            return self.store_omitted(frame, place, start, &span);
+        }
         match self.program.types().kind(place.ty()) {
             Some(
                 TypeKind::String(_)
@@ -151,14 +161,25 @@ impl Lowering<'_> {
     pub(crate) fn assign_value(
         &mut self,
         place: Place,
-        mut value: Expr,
+        value: Expr,
         span: SourceSpan,
     ) -> Result<Stmt, Diagnostic> {
-        if let Some(width) = self.program.store_narrowing(place.ty(), &value) {
-            let span = value.span().clone();
-            value = Expr::truncate(width, value, span)?;
-        }
+        let value = self.narrowed(place.ty(), value)?;
         self.program.assign(place, value, span)
+    }
+
+    /// The lowered scalar `value` as a place of type `ty` holds it: narrowed
+    /// to the type's storage, unless the type is not stored narrower than
+    /// its operation type or the value already fits it
+    /// (REQ-LOW-lowering-046).
+    pub(crate) fn narrowed(&self, ty: TypeId, value: Expr) -> Result<Expr, Diagnostic> {
+        match self.program.store_narrowing(ty, &value) {
+            Some(width) => {
+                let span = value.span().clone();
+                Expr::truncate(width, value, span)
+            }
+            None => Ok(value),
+        }
     }
 
     /// Copies the whole of the variable `value`, or of the output of a call

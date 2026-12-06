@@ -72,7 +72,17 @@ impl Lowering<'_> {
                     .bit_width(typed.ty)
                     .and_then(|width| shift_intrinsic(shift, operated, width))
                     .ok_or(Unlowered::NotYet)?;
-                self.intrinsic_call(frame, expr, intrinsic, &args)
+                let shifted = self.intrinsic_call(frame, expr, intrinsic, &args)?;
+                if shift != BitShift::Shl {
+                    return Ok(shifted);
+                }
+                // `SHL` of a `BYTE` or `WORD` moves bits above its width,
+                // where the standard drops them, so the result is narrowed
+                // back to the width at once, as `NOT`'s is.
+                match self.program.types().narrowed_storage(typed.ty) {
+                    Some(width) => Ok(Expr::truncate(width, shifted, expr.span())?),
+                    None => Ok(shifted),
+                }
             }
             BuiltinFunction::Numeric(function) => self.numeric_call(frame, expr, function, &args),
             BuiltinFunction::Mux => {
@@ -154,6 +164,16 @@ impl Lowering<'_> {
     /// `expr`: a `Convert` where the operation type changes, then a
     /// `Truncate` where the target's storage narrows. A conversion to `BOOL`
     /// is a comparison with zero.
+    ///
+    /// A conversion from a real to any type that is not a real first rounds
+    /// the real to the nearest integer, half to even (REQ-LOW-lowering-213),
+    /// as IEC 61131-3:2003 Table 22 footnote b requires of a conversion to
+    /// a signed integer. The standard leaves the other targets, an unsigned
+    /// integer, a bit string, a duration, a date or a time, to the
+    /// implementation, and they round the same way so that `TRUNC` is the
+    /// one function that truncates. A `Convert` from a real truncates
+    /// (REQ-LOW-codegen-086), which `TRUNC` keeps; on an integral value it
+    /// changes nothing, so the rounding is what decides.
     fn conversion(&mut self, frame: &BodyFrame, expr: &AstExpr, value: &AstExpr) -> Lowered<Expr> {
         let span = expr.span();
         // The analyzer recorded the target as the type of the call.
@@ -164,6 +184,14 @@ impl Lowering<'_> {
             let zero = Expr::integer(0, value.ty(), span.clone())?;
             return Ok(Expr::compare(LoweredCompareOp::Ne, value, zero, span)?);
         }
+        let value = if value.ty().is_real() && !to.is_real() {
+            let round = AtTypes::reals(Intrinsic::RoundEvenF32, Intrinsic::RoundEvenF64)
+                .at(value.ty())
+                .ok_or(Unlowered::NotYet)?;
+            Expr::call(round, vec![Arg::Value(value)], span.clone())?
+        } else {
+            value
+        };
         let value = if value.ty() == to {
             value
         } else {
@@ -266,8 +294,13 @@ impl Lowering<'_> {
         // A numeric function computes at the type the analyzer converted its
         // inputs to.
         let operated = self.typed(expr)?.scalar()?;
-        if function == NumericFunction::Sel && operated == ScalarType::Bool {
-            return self.bool_selection(frame, expr, Intrinsic::SelI32, args);
+        if operated == ScalarType::Bool {
+            if function == NumericFunction::Sel {
+                return self.bool_selection(frame, expr, Intrinsic::SelI32, args);
+            }
+            if let Some(steps) = bool_extreme_steps(function, args.len()) {
+                return self.bool_fold(frame, expr, &steps, args);
+            }
         }
         let intrinsic = numeric_intrinsic(function, operated).ok_or(Unlowered::NotYet)?;
         if matches!(function, NumericFunction::Min | NumericFunction::Max) && args.len() > 2 {
@@ -301,6 +334,31 @@ impl Lowering<'_> {
         let mut folded = Expr::call(intrinsic, vec![first, second], span.clone())?;
         for value in values {
             folded = Expr::call(intrinsic, vec![Arg::Value(folded), value], span.clone())?;
+        }
+        Ok(folded)
+    }
+
+    /// `MIN`, `MAX` or `LIMIT` of `BOOL`s, the call `expr` of `args`: the
+    /// first input, then each later one joined to the result by the logical
+    /// operator of its step (`bool_extreme_steps`, REQ-LOW-lowering-207).
+    /// Every input is evaluated once, in the order of its parameter, as a
+    /// call's inputs are: `BoolAnd` and `BoolOr` do not short-circuit.
+    fn bool_fold(
+        &mut self,
+        frame: &BodyFrame,
+        expr: &AstExpr,
+        steps: &[BinaryOp],
+        args: &[&AstExpr],
+    ) -> Lowered<Expr> {
+        let span = expr.span();
+        let (first, rest) = args.split_first().ok_or(Unlowered::NotYet)?;
+        if rest.len() != steps.len() {
+            return Err(Unlowered::NotYet);
+        }
+        let mut folded = self.expr(frame, first)?;
+        for (op, arg) in steps.iter().zip(rest) {
+            let value = self.expr(frame, arg)?;
+            folded = Expr::binary(*op, folded, value, span.clone())?;
         }
         Ok(folded)
     }
@@ -656,6 +714,37 @@ fn byte_size(types: &TypeTable, ty: TypeId) -> Option<i128> {
         | TypeKind::FunctionBlock { .. }
         | TypeKind::Program { .. }
         | TypeKind::Reference { .. } => None,
+    }
+}
+
+/// The logical operator of each step of the left fold that `MIN`, `MAX` or
+/// `LIMIT` of `inputs` `BOOL`s is (REQ-LOW-lowering-207); `None` for any
+/// other function. `FALSE` is less than `TRUE`, so the least of `BOOL`s is
+/// their `AND`, the greatest their `OR`, and `LIMIT(MN, IN, MX)`, which is
+/// `MIN(MAX(IN, MN), MX)`, is `(MN OR IN) AND MX`. No `Intrinsic` takes a
+/// `BOOL`, and these need none.
+fn bool_extreme_steps(function: NumericFunction, inputs: usize) -> Option<Vec<BinaryOp>> {
+    let steps = inputs.checked_sub(1)?;
+    match function {
+        NumericFunction::Min => Some(vec![BinaryOp::BoolAnd; steps]),
+        NumericFunction::Max => Some(vec![BinaryOp::BoolOr; steps]),
+        NumericFunction::Limit => Some(vec![BinaryOp::BoolOr, BinaryOp::BoolAnd]),
+        NumericFunction::Abs
+        | NumericFunction::Sqrt
+        | NumericFunction::Ln
+        | NumericFunction::Log
+        | NumericFunction::Exp
+        | NumericFunction::Sin
+        | NumericFunction::Cos
+        | NumericFunction::Tan
+        | NumericFunction::Asin
+        | NumericFunction::Acos
+        | NumericFunction::Atan
+        | NumericFunction::Atan2
+        | NumericFunction::TruncReal
+        | NumericFunction::ModReal
+        | NumericFunction::Expt
+        | NumericFunction::Sel => None,
     }
 }
 

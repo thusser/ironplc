@@ -29,6 +29,8 @@ use crate::value_type::operand_type_name;
 use crate::variable_type;
 use ironplc_parser::options::CompilerOptions;
 
+mod omitted_input;
+
 /// Returns the library with every expression's type, and the unqualified
 /// enumerated values whose type is ambiguous (`P2043`).
 pub fn apply(
@@ -57,22 +59,6 @@ pub fn apply(
         .map(enumerated_value_type::ambiguous)
         .collect();
     Ok((library, diagnostics))
-}
-
-/// Returns true if the type name is an IEC 61131-3 generic type category.
-///
-/// These are abstract types used in stdlib function signatures that must be
-/// resolved to concrete types based on the actual arguments.
-fn is_generic_type(tn: &TypeName) -> bool {
-    const GENERIC_TYPES: &[&str] = &[
-        "ANY",
-        "ANY_NUM",
-        "ANY_REAL",
-        "ANY_INT",
-        "ANY_BIT",
-        "ANY_STRING",
-    ];
-    GENERIC_TYPES.iter().any(|name| TypeName::from(name) == *tn)
 }
 
 /// The inputs of `f` when every argument is an input, in the order the call
@@ -172,7 +158,7 @@ impl ExprTypeResolver<'_> {
                 // error type, so nothing enclosing it is judged against a
                 // type the operands do not have. Where none is judged, the
                 // left operand's type, so codegen can still place it.
-                match resolve_arithmetic_overload(
+                let result = match resolve_arithmetic_overload(
                     &op.op,
                     left.as_ref(),
                     right.as_ref(),
@@ -185,20 +171,30 @@ impl ExprTypeResolver<'_> {
                         prefer_concrete(&op.left.expr_type, &op.right.expr_type)
                     }
                     None => Some(ExprType::Error),
-                }
+                };
+                self.narrowed(result, &GenericTypeName::AnyNum)
             }
-            ExprKind::UnaryOp(op) => op.term.expr_type.clone(),
+            ExprKind::UnaryOp(op) => {
+                let category = match op.op {
+                    UnaryOp::Neg => GenericTypeName::AnyNum,
+                    UnaryOp::Not => GenericTypeName::AnyBit,
+                };
+                self.narrowed(op.term.expr_type.clone(), &category)
+            }
             ExprKind::Compare(compare) => match compare.op.kind() {
                 // AND, OR and XOR, and their short-circuit forms AND_THEN
                 // and OR_ELSE, have the type both operands widen to, as the
                 // function forms do: `w OR lw` on a `WORD` and an `LWORD` is
                 // an `LWORD`, and `d AND 16#FF` on a `DWORD` is a `DWORD`.
-                CompareOpKind::Bitwise => self.inputs_of_one_type_result(
-                    &[&compare.left, &compare.right],
-                    InputsOfOneType {
-                        first: 0,
-                        result: OneTypeResult::Common,
-                    },
+                CompareOpKind::Bitwise => self.narrowed(
+                    self.inputs_of_one_type_result(
+                        &[&compare.left, &compare.right],
+                        InputsOfOneType {
+                            first: 0,
+                            result: OneTypeResult::Common,
+                        },
+                    ),
+                    &GenericTypeName::AnyBit,
                 ),
                 CompareOpKind::Equality | CompareOpKind::Ordering => {
                     self.expr_type_named(TypeName::from("BOOL"))
@@ -206,15 +202,20 @@ impl ExprTypeResolver<'_> {
             },
             ExprKind::Function(f) => {
                 match self.resolve_overloaded_call(f) {
-                    Some(OverloadedCall::Result(result)) => return self.expr_type_named(result),
+                    Some(OverloadedCall::Result(result)) => {
+                        return self
+                            .narrowed(self.expr_type_named(result), &GenericTypeName::AnyNum)
+                    }
                     Some(OverloadedCall::Error) => return Some(ExprType::Error),
                     None => {}
                 }
                 let sig = self.function_environment.get(&f.name)?;
                 let return_type = sig.return_type.as_ref()?.to_type_name();
-                if !is_generic_type(&return_type) {
+                // A generic category, such as the ANY_ELEMENTARY of MIN,
+                // is resolved to a concrete type from the arguments.
+                let Ok(generic) = GenericTypeName::try_from(&return_type.id) else {
                     return self.expr_type_named(return_type);
-                }
+                };
                 match &sig.builtin_function {
                     // An integer of whichever type its context stores it
                     // at, which the literal pass gives it (ADR-0028).
@@ -230,7 +231,8 @@ impl ExprTypeResolver<'_> {
                     .and_then(BuiltinFunction::inputs_of_one_type)
                 {
                     if let Some(inputs) = all_inputs(f) {
-                        return self.inputs_of_one_type_result(&inputs, shape);
+                        return self
+                            .narrowed(self.inputs_of_one_type_result(&inputs, shape), &generic);
                     }
                 }
                 // Generic return type: infer concrete type from the first argument
@@ -239,8 +241,8 @@ impl ExprTypeResolver<'_> {
                 // the return type (e.g., BOOL for SEL, ANY_INT for MUX). When any
                 // such argument has the error type, so does the call: the type
                 // binds to it as much as to the first.
-                let generic =
-                    ParameterType::Generic(GenericTypeName::try_from(&return_type.id).ok()?);
+                let category = generic.clone();
+                let generic = ParameterType::Generic(generic);
                 let mut bound = sig
                     .inputs_of(&f.param_assignment)
                     .filter(|(param, _)| param.param_type == generic)
@@ -249,7 +251,7 @@ impl ExprTypeResolver<'_> {
                 if first == ExprType::Error || bound.any(|t| t == ExprType::Error) {
                     return Some(ExprType::Error);
                 }
-                Some(first)
+                self.narrowed(Some(first), &category)
             }
             // The method's return type. A call to a method without a return
             // type has no type here; the method call rule reports it.
@@ -297,6 +299,9 @@ impl ExprTypeResolver<'_> {
             // keeps.
             ExprKind::ImplicitConversion(_) => None,
             ExprKind::CallOutput(output) => self.call_output_type(output).map(ExprType::Concrete),
+            // An input a call omits has the type its parameter has in the
+            // call, which the call gives it (`omitted_input`).
+            ExprKind::OmittedInput(_) => None,
         }
     }
 
@@ -417,6 +422,38 @@ impl ExprTypeResolver<'_> {
     fn function_block_input_type(&self, instance: &Id, input: &Id) -> Option<TypeId> {
         self.type_environment
             .field_type(self.declared_type_id(instance)?, input)
+    }
+
+    /// The type of an operation declared on the category `category` whose
+    /// value is `result`, the type it takes from its operands.
+    ///
+    /// An operation whose result takes the type of an untyped integer literal
+    /// computes a value of the category it is declared on, and the literal
+    /// stands for the part of that category it can be (ADR-0067): an
+    /// arithmetic operation, a negation or a numeric function such as `ABS`
+    /// computes an integer (`ANY_INT`), so `16#0F + 1` is not a bit string; a
+    /// bitwise operation, a shift or a rotation computes a bit string, so
+    /// `16#0F AND 16#F0` is not an integer. A selection such as `SEL` or
+    /// `MAX`, declared on every type, leaves the literal a literal.
+    ///
+    /// With `--allow-untyped-int-to-bit-string`, an integer whose width its
+    /// context picks is accepted as a bit string, so a bitwise operation on
+    /// literals is left a literal, which may also be stored in an integer,
+    /// as the dialects that enable the flag accept.
+    fn narrowed(&self, result: Option<ExprType>, category: &GenericTypeName) -> Option<ExprType> {
+        if result != Some(ExprType::Literal(GenericTypeName::UnsignedIntLiteral)) {
+            return result;
+        }
+        match category {
+            GenericTypeName::AnyNum
+            | GenericTypeName::AnyInt
+            | GenericTypeName::AnyReal
+            | GenericTypeName::AnyMagnitude => Some(ExprType::Literal(GenericTypeName::AnyInt)),
+            GenericTypeName::AnyBit if !self.options.allow_untyped_int_to_bit_string => {
+                Some(ExprType::Literal(GenericTypeName::UntypedBitString))
+            }
+            _ => result,
+        }
     }
 
     /// The type `type_name` names: a literal of the category a generic name
@@ -567,7 +604,7 @@ impl ExprTypeResolver<'_> {
                         let tn: TypeName = elem.into();
                         tn
                     })
-                    .unwrap_or_else(|| TypeName::from("ANY_INT")),
+                    .unwrap_or_else(|| untyped_integer_category(lit).into()),
             ),
             ConstantKind::RealLiteral(lit) => Some(
                 lit.data_type
@@ -647,6 +684,12 @@ impl Fold<Diagnostic> for ExprTypeResolver<'_> {
             }
         }
 
+        // An input a call of a standard function omits has the type its
+        // parameter has in the call, which the call's own type depends on.
+        if let ExprKind::Function(f) = &mut expr.kind {
+            self.type_omitted_inputs(f);
+        }
+
         // Then determine type based on the (now-folded) kind
         if !matches!(expr.kind, ExprKind::ImplicitConversion(_)) {
             expr.expr_type = self.resolve_type(&expr.kind);
@@ -710,6 +753,21 @@ impl Fold<Diagnostic> for ExprTypeResolver<'_> {
             }
         }
         node.recurse_fold(self)
+    }
+}
+
+/// The category of `literal`, an integer literal written without a type
+/// prefix.
+///
+/// An unsigned literal (`16#A5`, `165`) has a category of its own, so that
+/// it can be told from an integer whose type its context picks, such as the
+/// result of `TRUNC`. A signed one (`-1`) is `ANY_INT`. Both are judged as
+/// `ANY_INT` (see `type_compat`).
+fn untyped_integer_category(literal: &IntegerLiteral) -> GenericTypeName {
+    if literal.value.is_neg {
+        GenericTypeName::AnyInt
+    } else {
+        GenericTypeName::UnsignedIntLiteral
     }
 }
 

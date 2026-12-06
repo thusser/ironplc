@@ -196,6 +196,7 @@ mod tests {
     };
     use ironplc_dsl::visitor::Visitor;
     use ironplc_parser::{options::CompilerOptions, parse_program};
+    use rstest::rstest;
     use spec_test_macro::spec_test;
 
     use crate::stages::resolve_types;
@@ -695,6 +696,14 @@ END_PROGRAM"
         );
     }
 
+    #[spec_test(REQ_CB_analyzer_057)]
+    fn apply_when_function_formal_call_omits_input_then_absent() {
+        assert_eq!(
+            vec!["f: io := t, b := 2", "f: "],
+            function_calls(&function_program("r := f(b := 2, io := t);\nr := f();"))
+        );
+    }
+
     #[spec_test(REQ_CB_analyzer_032)]
     fn apply_when_function_positional_then_named_after_inputs_and_in_outs() {
         assert_eq!(
@@ -709,6 +718,49 @@ END_PROGRAM"
             vec!["ADD: IN1 := 1, IN2 := 2, IN3 := 3"],
             function_calls(&function_program("r := ADD(1, 2, 3);"))
         );
+    }
+
+    /// A standard function's inputs are read by position, so its normal form
+    /// lists every input it declares, each one the call omits at its
+    /// position, and the inputs after it keep theirs.
+    #[spec_test(REQ_CB_analyzer_060)]
+    #[rstest]
+    #[case::one_omitted(
+        "r := LIMIT(MX := 5, IN := t);",
+        "LIMIT: MN := <omitted>, IN := t, MX := 5"
+    )]
+    #[case::selector_omitted(
+        "r := SEL(IN1 := t);",
+        "SEL: G := <omitted>, IN0 := <omitted>, IN1 := t"
+    )]
+    #[case::all_omitted(
+        "r := LIMIT();",
+        "LIMIT: MN := <omitted>, IN := <omitted>, MX := <omitted>"
+    )]
+    #[case::extensible_declared_omitted("r := ADD(IN1 := t);", "ADD: IN1 := t, IN2 := <omitted>")]
+    fn apply_when_standard_function_formal_call_omits_input_then_omitted_input_at_its_position(
+        #[case] call: &str,
+        #[case] expected: &str,
+    ) {
+        assert_eq!(vec![expected], function_calls(&function_program(call)));
+    }
+
+    /// An omitted input the binding pass wrote is bound again as the input
+    /// it stands for: binding a call in normal form changes nothing.
+    #[spec_test(REQ_CB_analyzer_060)]
+    fn apply_when_standard_function_call_bound_twice_then_same_normal_form() {
+        let options = function_options();
+        let program = function_program("r := LIMIT(MX := 5, IN := t);");
+        let lib = parse_program(&program, &FileId::default(), &options).unwrap();
+        let (once, context) = resolve_types(&[&lib], &options).unwrap();
+        let (twice, diagnostics) = super::apply(
+            once.clone(),
+            context.symbols(),
+            context.types(),
+            context.functions(),
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(once, twice);
     }
 
     #[spec_test(REQ_CB_analyzer_033)]

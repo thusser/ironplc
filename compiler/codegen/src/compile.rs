@@ -360,7 +360,7 @@ fn compile_program(
     // bodies) determines the `file_id` numbering, which appears in
     // the on-disk container.
     // The lowered program names the POUs and their spans.
-    let pou_spans = crate::layout::declarations::source_spans(program, main)?;
+    let pou_spans = crate::layout::pous::source_spans(program, main)?;
     for span in &pou_spans {
         register_pou_source_file(&mut ctx, span, sources);
     }
@@ -727,6 +727,9 @@ pub(crate) struct FbInstanceInfo {
     pub(crate) type_id: FbTypeId,
     /// Data region byte offset where this instance's fields start.
     pub(crate) data_offset: u32,
+    /// How many slots its fields and those of the instances they hold take,
+    /// one after another from `data_offset` on.
+    pub(crate) slots: u32,
     /// The index of each field of its block's lowered type that it keeps.
     pub(crate) field_indices: HashMap<FieldIdx, FbFieldIndex>,
     /// The declared type of each field of its block's lowered type that it

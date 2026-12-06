@@ -6,6 +6,7 @@
 mod common;
 
 mod adr;
+mod array_type_initializers;
 mod case;
 mod conditional_return;
 mod configuration_globals;
@@ -15,6 +16,7 @@ mod continue_statement;
 mod corpus;
 mod declarations;
 mod direct_address;
+mod dotted_enum_value;
 mod enums;
 mod exit_return;
 mod expression_types;
@@ -31,6 +33,7 @@ mod persistent_var;
 mod pointer_to;
 mod pou_header_semicolon;
 mod property;
+mod qualified_type_names;
 mod radix_subrange_bound;
 mod reference_to;
 mod set_reset_bind;

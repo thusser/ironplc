@@ -7,7 +7,7 @@ use ironplc_container::FunctionId;
 
 use crate::error::Trap;
 use crate::stack::OperandStack;
-use crate::value::Slot;
+use ironplc_container::Slot;
 
 /// Dispatches a built-in function call by `func_id`.
 ///
@@ -332,6 +332,16 @@ pub fn dispatch(func_id: u16, stack: &mut OperandStack) -> Result<(), Trap> {
         opcode::builtin::TRUNC_F32 => {
             let a = stack.pop()?.as_f32();
             stack.push(Slot::from_f32(a.trunc()))?;
+            Ok(())
+        }
+        opcode::builtin::ROUND_EVEN_F32 => {
+            let a = stack.pop()?.as_f32();
+            stack.push(Slot::from_f32(a.round_ties_even()))?;
+            Ok(())
+        }
+        opcode::builtin::ROUND_EVEN_F64 => {
+            let a = stack.pop()?.as_f64();
+            stack.push(Slot::from_f64(a.round_ties_even()))?;
             Ok(())
         }
         opcode::builtin::MOD_F32 => {

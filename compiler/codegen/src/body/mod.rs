@@ -298,7 +298,8 @@ fn reads(lowering: &Program, ctx: &CompileContext, place: &LoweredPlace, ty: Sca
 /// Whether this backend emits every subscript on the way to `place`.
 fn subscripts_can_emit(lowering: &Program, ctx: &CompileContext, place: &LoweredPlace) -> bool {
     place.path().iter().all(|projection| match projection {
-        Projection::Index(subscripts) => subscripts
+        Projection::Index(index) => index
+            .subscripts()
             .iter()
             .all(|subscript| expr_can_emit(lowering, ctx, subscript)),
         Projection::Field(_) | Projection::Deref => true,
@@ -331,7 +332,7 @@ pub(super) fn stored_variable(
     ctx: &CompileContext,
     var: VarId,
 ) -> Option<Named> {
-    crate::layout::declarations::named(lowering, var).filter(|named| ctx.has_slot(named))
+    crate::layout::pous::named(lowering, var).filter(|named| ctx.has_slot(named))
 }
 
 /// The field `field` of an instance of `instance`, when the layout keeps a
@@ -346,7 +347,7 @@ pub(super) fn stored_field(
         .types()
         .fields(instance)?
         .get(field.index() as usize)?;
-    let named = crate::layout::declarations::named_field(instance, field, declared);
+    let named = crate::layout::pous::named_field(instance, field, declared);
     ctx.has_slot(&named).then_some(named)
 }
 

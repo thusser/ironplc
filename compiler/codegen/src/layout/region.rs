@@ -13,7 +13,7 @@ use ironplc_ir::lowered::Program;
 use ironplc_ir::lowered::StandardFunctionBlock;
 use ironplc_ir::lowered::{Encoding, PouId, StringShape, TypeId, TypeKind, TypeTable};
 
-use super::declarations::copy_slots;
+use super::pous::copy_slots;
 use crate::compile::{string_region_size, FbFieldIndex, StringVarInfo};
 use crate::compile_call::standard_fb_layout;
 use crate::held_instances::HeldInstance;
@@ -22,6 +22,9 @@ use crate::held_instances::HeldInstance;
 pub(super) struct Run {
     /// Where it starts.
     pub(super) start: u32,
+    /// How many bytes it takes, with the runs of the instances the fields
+    /// of a function block instance hold, which follow its own.
+    pub(super) bytes: u32,
     /// The instances the fields of a function block instance hold, and
     /// theirs, in the order they are reserved.
     pub(super) held: Vec<HeldInstance>,
@@ -111,7 +114,11 @@ impl<'a> Region<'a> {
             | TypeKind::Program { .. }
             | TypeKind::Reference { .. } => false,
         };
-        Some(reserved.then_some(Run { start, held }))
+        Some(reserved.then(|| Run {
+            start,
+            bytes: self.next - start,
+            held,
+        }))
     }
 
     /// Reserves the run of a string of the shape `shape`, and returns where

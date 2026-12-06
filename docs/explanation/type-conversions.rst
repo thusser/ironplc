@@ -320,6 +320,27 @@ above.
 ``BOOL`` under ``ANY_BIT``, it has boolean semantics and is not treated as a
 numeric bit container.
 
+Integer literals as bit strings
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+IEC 61131-3 lets an integer literal represent a bit-string value. IronPLC
+accepts an integer literal written without a type prefix wherever a ``BYTE``,
+``WORD``, ``DWORD`` or ``LWORD`` is expected. The literal can be decimal or
+based (``2#``, ``8#``, ``16#``):
+
+.. playground-with-program::
+   :vars: flags : WORD := 16#1255; mask : BYTE; low_byte : WORD; is_55 : BOOL;
+
+   mask := 16#0F;                         (* mask = 16#0F *)
+   low_byte := flags AND 255;             (* low_byte = 16#0055 *)
+   is_55 := (flags AND 16#00FF) = 16#0055;  (* is_55 = TRUE *)
+
+A literal with a sign, such as ``-1``, is an integer and not a bit-string
+literal. A bitwise operation on literals, such as ``16#0F AND 16#F0``, is a
+bit string, so a bit-string variable accepts it and an integer variable does
+not. An arithmetic operation on literals, such as ``16#0F + 1``, is an
+integer.
+
 Cross-family widening
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -328,7 +349,8 @@ Widening from a bit-string type to an integer type crosses the ``ANY_BIT`` /
 supports this as an extension behind three flags, one per rule:
 ``--allow-cross-family-widening`` for widening to a strictly wider integer,
 ``--allow-cross-family-conversion`` for the one equal-width pair, and
-``--allow-int-literal-to-bit-string`` for bare integer literals. All three are
+``--allow-untyped-int-to-bit-string`` for an integer whose width its context
+decides. All three are
 enabled by default in the ``Rusty``, ``CODESYS`` and ``TwinCAT`` dialects. See
 :doc:`/explanation/enabling-dialects-and-features` for how to enable them.
 
@@ -413,9 +435,12 @@ directions, as do all signed integer types. Without the flag, IronPLC reports
 :doc:`P4035 </reference/compiler/problems/P4035>` for ``UDINT`` and ``DWORD``
 too.
 
-Bare integer literals (e.g. ``0``) can also be passed to bit-string parameters
-when ``--allow-int-literal-to-bit-string`` is enabled. This is literal typing
-rather than widening, so it has its own flag.
+An integer whose width its context decides is accepted where a bit-string
+type is expected only when ``--allow-untyped-int-to-bit-string`` is enabled.
+Such an integer is the result of ``TRUNC``, ``BCD_TO_INT`` or ``SIZEOF``, or
+of an arithmetic operation on literals: ``w := TRUNC(r)`` and
+``b := 16#0F + 1`` need the flag. An integer literal itself needs no flag
+(see `Integer literals as bit strings`_).
 
 Bit-string arithmetic
 ~~~~~~~~~~~~~~~~~~~~~
@@ -449,8 +474,11 @@ Integer types can implicitly widen to ``REAL`` or ``LREAL`` when the conversion
 is lossless — see the integer to real widening matrix above.
 
 Converting from a real type to an integer type is never implicit because it
-truncates the fractional part. Use explicit conversion functions such as
-``REAL_TO_INT``.
+loses the fractional part. Use an explicit conversion function such as
+``REAL_TO_INT``, which rounds to the nearest integer, or ``TRUNC``, which
+truncates toward zero. See
+:doc:`/reference/standard-library/functions/type-conversions` for how a tie
+rounds.
 
 Bare (untyped) integer literals like ``0`` or ``42`` can be passed to ``REAL``
 or ``LREAL`` parameters because the literal has no declared type and the
@@ -468,4 +496,4 @@ convention is ``<SOURCE>_TO_<TARGET>``:
    INT_TO_REAL(x)      (* integer to real *)
    DINT_TO_INT(x)      (* narrowing: DINT to INT *)
    BYTE_TO_INT(x)      (* bit-string to integer *)
-   REAL_TO_INT(x)      (* real to integer, truncates *)
+   REAL_TO_INT(x)      (* real to integer, rounds to nearest *)

@@ -23,10 +23,13 @@ use super::expr::emit_expr;
 use super::{constant, instance_field, op_type, stored_field, stored_variable};
 use crate::access::{Access, Field, Index, Named};
 use crate::compile::{CompileContext, OpWidth, Signedness, VarTypeInfo};
+use crate::compile_array_struct::{element_region, ElementRegion};
 use crate::compile_place::Place;
 use crate::compile_string_place::StringPlace;
+use crate::compile_struct::walk_struct_chain;
 use crate::compile_subscript::Subscript;
 use crate::emit::Emitter;
+use ironplc_container::SlotIndex;
 
 /// A subscript of a lowered place.
 #[derive(Clone, Copy)]
@@ -226,6 +229,32 @@ pub(super) fn field_path(
     }
 }
 
+/// The structure `place` is a field of, through fields only, as this
+/// backend's layout keeps it as a structure, the slot the field starts at
+/// from the start of the structure, and the field's type: `r.tl` is `r`, the
+/// slot of `tl` in it, and `tl`'s type. `None` for any other place.
+pub(super) fn struct_field(
+    lowering: &Program,
+    ctx: &CompileContext,
+    place: &LoweredPlace,
+) -> Option<(Named, SlotIndex, TypeId)> {
+    let Access::Field(field) = access(lowering, ctx, place)? else {
+        return None;
+    };
+    walk_struct_chain(lowering.types(), ctx, &field, 0).ok()
+}
+
+/// The element of an array of structures `place` is, or the structure or
+/// array field of one, through fields only, as this backend's layout keeps
+/// the array: `ps[i]` and `ps[i].tl`. `None` for any other place.
+pub(super) fn struct_element<'l>(
+    lowering: &'l Program,
+    ctx: &CompileContext,
+    place: &'l LoweredPlace,
+) -> Option<ElementRegion<LoweredSubscript<'l>>> {
+    element_region(lowering.types(), ctx, &access(lowering, ctx, place)?)
+}
+
 /// The reference variable `place` is what it refers to, `p^`, as this
 /// backend's layout keeps it. `None` for any other place, and for a
 /// reference in a `VAR_IN_OUT` parameter, whose slot holds a reference to
@@ -242,37 +271,6 @@ pub(super) fn referenced_by(
         return None;
     };
     (!ctx.is_in_out(&name)).then_some(name)
-}
-
-/// Whether `expr` reads a field of an instance of a standard function block:
-/// an instance this backend reaches as a variable, of no user-defined block's
-/// type.
-///
-/// Until lowering generates the standard blocks (issue 2288), the VM's own
-/// block gives such a field its value, and may leave it outside the field's
-/// type: an `_INT` counter counts its `CV` in 32 bits ("Standard function
-/// blocks" in `specs/design/lowered-program.md`). So the lowered program's
-/// proof that a read fits the type it reads (REQ-LOW-lowering-046) does not
-/// hold for one, and a store of it is narrowed.
-pub(super) fn reads_standard_block_field(
-    lowering: &Program,
-    ctx: &CompileContext,
-    expr: &Expr,
-) -> bool {
-    let Some(place) = super::read(expr) else {
-        return false;
-    };
-    let Some(Access::Field(field)) = access(lowering, ctx, place) else {
-        return false;
-    };
-    let Access::Named(record) = field.record.as_ref() else {
-        return false;
-    };
-    ctx.fb_instance(record).is_some_and(|instance| {
-        ctx.user_fb_types
-            .values()
-            .all(|block| block.type_id != instance.type_id)
-    })
 }
 
 /// The slot of an instance that this backend reaches as a variable, other
@@ -355,14 +353,12 @@ fn access<'l>(
                     field: Id::from(&declared.name.to_string()),
                 })
             }
-            Projection::Index(exprs) => {
-                let Some(TypeKind::Array { element, .. }) = types.kind(ty) else {
-                    return None;
-                };
-                ty = *element;
+            Projection::Index(index) => {
+                ty = index.element();
                 Access::Index(Index {
                     array: Box::new(access),
-                    subscripts: exprs
+                    subscripts: index
+                        .subscripts()
                         .iter()
                         .map(|expr| LoweredSubscript { lowering, expr })
                         .collect(),

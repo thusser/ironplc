@@ -305,6 +305,9 @@ END_CONFIGURATION"
     in_method,
     opts_with_fb_inheritance
 )]
+// Issue #2579: `base_body_call` reuses `super_ref`, so the gap before the
+// caret comes from the same rule as in `super_ref_chain`.
+#[case::base_body_call("SUPER·^·(·)·;", in_method, opts_with_fb_inheritance)]
 #[case::property_declaration(
     "FUNCTION_BLOCK FB VAR v : INT; END_VAR PROPERTY P·:·INT GET P := v;·END_GET SET v := P;·END_SET END_PROPERTY END_FUNCTION_BLOCK",
     verbatim,
@@ -397,6 +400,34 @@ END_CONFIGURATION"
     "FUNCTION_BLOCK FB METHOD M : INT·;·VAR_INPUT a : INT; END_VAR M := a; END_METHOD END_FUNCTION_BLOCK",
     verbatim,
     opts_with_pou_header_semicolon
+)]
+// ---------------------------------------------------------------------
+// An enumerated value written `Type.value` (`--allow-dotted-enum-value`),
+// on each side of the `.`.
+// ---------------------------------------------------------------------
+#[case::dotted_enumerated_value_initial_value(
+    "TYPE E : (a, b); END_TYPE PROGRAM main VAR e : E := E·.·b; END_VAR END_PROGRAM",
+    verbatim,
+    CompilerOptions::default
+)]
+#[case::dotted_enumerated_value_case_label(
+    "TYPE E : (a, b); END_TYPE PROGRAM main VAR e : E; x : INT; END_VAR CASE e OF E·.·b: x := 1; END_CASE; END_PROGRAM",
+    verbatim,
+    CompilerOptions::default
+)]
+// ---------------------------------------------------------------------
+// A library prefix on a type name (`--allow-qualified-type-names`), on each
+// side of its `.`, in a variable type and before a `Type.value`.
+// ---------------------------------------------------------------------
+#[case::qualified_type_name(
+    "PROGRAM main VAR x : Lib·.·FB_B; END_VAR END_PROGRAM",
+    verbatim,
+    CompilerOptions::default
+)]
+#[case::qualified_dotted_enumerated_value(
+    "TYPE E : (a, b); END_TYPE PROGRAM main VAR e : E := Lib·.·E·.·b; END_VAR END_PROGRAM",
+    verbatim,
+    CompilerOptions::default
 )]
 fn parse_when_gap_filled_then_same_ast(
     #[case] template: &'static str,

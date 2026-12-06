@@ -6,8 +6,8 @@ use ironplc_cli::cli;
 use ironplc_cli::logger;
 use ironplc_cli::lsp;
 use ironplc_parser::options::{
-    describe_dialects, BehaviorPolicy, CompilerOptions, Dialect, StringToNumFailure,
-    StringToNumNonNumeric,
+    describe_dialects, BehaviorPolicy, CompilerOptions, Dialect, FTrigFirstCall,
+    StringToNumFailure, StringToNumNonNumeric,
 };
 use ironplc_sources::LibraryName;
 
@@ -88,6 +88,7 @@ macro_rules! clap_policy {
 
 clap_policy!(ClapStringToNumNonNumeric, StringToNumNonNumeric);
 clap_policy!(ClapStringToNumFailure, StringToNumFailure);
+clap_policy!(ClapFTrigFirstCall, FTrigFirstCall);
 
 /// Shared arguments for commands that operate on source files.
 #[derive(clap::Args, Debug)]
@@ -211,10 +212,12 @@ struct FileArgs {
     #[arg(long)]
     allow_cross_family_conversion: bool,
 
-    /// Allow a bare integer literal where a bit-string type is expected
-    /// (e.g. 0 where BYTE is expected). This is an extension.
+    /// Allow an integer whose width its context decides, such as `TRUNC(r)`,
+    /// `ABS(5)` or `16#0F + 1`, where a bit-string type is expected (e.g.
+    /// `w := TRUNC(r)` on a WORD). An untyped integer literal is accepted as
+    /// a bit string without this flag. This is an extension.
     #[arg(long)]
-    allow_int_literal_to_bit_string: bool,
+    allow_untyped_int_to_bit_string: bool,
 
     /// Allow arithmetic on bit-string operands (e.g. BYTE + 1), treating a
     /// bit string as the unsigned integer of its width. This is an
@@ -280,6 +283,49 @@ struct FileArgs {
     #[arg(long)]
     allow_pou_header_semicolon: bool,
 
+    /// Allow a call argument with no value (`b :=,` or `Error=> ,`), which is
+    /// the same as leaving the argument out. This is an extension not part of
+    /// the IEC 61131-3 standard.
+    #[arg(long)]
+    allow_omitted_call_argument: bool,
+
+    /// Allow a trailing comma before the closing parenthesis of a call's
+    /// argument list. This is an extension not part of the IEC 61131-3
+    /// standard.
+    #[arg(long)]
+    allow_trailing_call_comma: bool,
+
+    /// Allow `Type.value` as the spelling of a qualified enumerated value,
+    /// besides the standard `Type#value`. This is an extension not part of the
+    /// IEC 61131-3 standard.
+    #[arg(long)]
+    allow_dotted_enum_value: bool,
+
+    /// Allow CONCAT of more than two strings (e.g. `CONCAT(a, b, c)`), as
+    /// IEC 61131-3 declares it extensible. Enabled by the IEC 61131-3
+    /// dialects and by `--dialect=rusty`; CODESYS and TwinCAT declare
+    /// CONCAT with two inputs.
+    #[arg(long)]
+    allow_extensible_concat: bool,
+
+    /// Allow a library prefix on a type name (`TcUnit.FB_TestSuite`). The
+    /// prefix must name the library or project that declares the type. This
+    /// is an extension not part of the IEC 61131-3 standard.
+    #[arg(long)]
+    allow_qualified_type_names: bool,
+
+    /// Allow a function block instance declared in VAR_TEMP, which starts
+    /// again on every execution of the POU that declares it. This is an
+    /// extension not part of the IEC 61131-3 standard.
+    #[arg(long)]
+    allow_var_temp_fb_instances: bool,
+
+    /// Allow `CTU_INT`, `CTD_INT` and `CTUD_INT`, the names IEC 61131-3:2013
+    /// gives the `INT` counters `CTU`, `CTD` and `CTUD`. Not part of
+    /// Edition 2. Enabled by `--dialect=iec61131-3-ed3`.
+    #[arg(long)]
+    allow_int_counter_names: bool,
+
     /// Allow a general (non-constant) expression as the value in a
     /// structured/call-style initializer's `name := value` pairs (e.g.
     /// `tonDelta : TON := (PT := pDevice^.Delta);`). This is a dialect
@@ -329,6 +375,12 @@ struct FileArgs {
     /// replaces it.
     #[arg(long, value_name = "ALTERNATIVE")]
     policy_string_to_num_failure: Option<ClapStringToNumFailure>,
+
+    /// Whether F_TRIG reports a falling edge on its first call when CLK is
+    /// FALSE. A behavior policy: the dialect selects an alternative and this
+    /// flag replaces it.
+    #[arg(long, value_name = "ALTERNATIVE")]
+    policy_f_trig_first_call: Option<ClapFTrigFirstCall>,
 }
 
 impl FileArgs {
@@ -341,6 +393,9 @@ impl FileArgs {
         }
         if let Some(policy) = self.policy_string_to_num_failure {
             options.policy_string_to_num_failure = policy.0;
+        }
+        if let Some(policy) = self.policy_f_trig_first_call {
+            options.policy_f_trig_first_call = policy.0;
         }
         // Individual flags override (can only enable, never disable).
         options.allow_missing_semicolon |= self.allow_missing_semicolon;
@@ -363,7 +418,7 @@ impl FileArgs {
         options.allow_system_uptime_global |= self.allow_system_uptime_global;
         options.allow_cross_family_widening |= self.allow_cross_family_widening;
         options.allow_cross_family_conversion |= self.allow_cross_family_conversion;
-        options.allow_int_literal_to_bit_string |= self.allow_int_literal_to_bit_string;
+        options.allow_untyped_int_to_bit_string |= self.allow_untyped_int_to_bit_string;
         options.allow_bit_string_arithmetic |= self.allow_bit_string_arithmetic;
         options.allow_partial_access_syntax |= self.allow_partial_access_syntax;
         options.allow_pragmas |= self.allow_pragmas;
@@ -376,6 +431,13 @@ impl FileArgs {
         options.allow_radix_subrange_bounds |= self.allow_radix_subrange_bounds;
         options.allow_conditional_return |= self.allow_conditional_return;
         options.allow_pou_header_semicolon |= self.allow_pou_header_semicolon;
+        options.allow_omitted_call_argument |= self.allow_omitted_call_argument;
+        options.allow_trailing_call_comma |= self.allow_trailing_call_comma;
+        options.allow_dotted_enum_value |= self.allow_dotted_enum_value;
+        options.allow_extensible_concat |= self.allow_extensible_concat;
+        options.allow_qualified_type_names |= self.allow_qualified_type_names;
+        options.allow_var_temp_fb_instances |= self.allow_var_temp_fb_instances;
+        options.allow_int_counter_names |= self.allow_int_counter_names;
         options.allow_struct_initializer_expressions |= self.allow_struct_initializer_expressions;
         options.allow_fb_inheritance |= self.allow_fb_inheritance;
         options.allow_enum_explicit_values |= self.allow_enum_explicit_values;

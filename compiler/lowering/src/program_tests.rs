@@ -1,10 +1,12 @@
 //! Tests of lowering a whole program: what it declares, the text of the
 //! program it makes, and what it reports when a part does not lower yet.
 
+use ironplc_analyzer::CompilerOptions;
+use ironplc_container::policy::FTrigFirstCall;
 use ironplc_dsl::diagnostic::Diagnostic;
-use ironplc_ir::lowered::{Declaration, Owner, PouId, Section, StandardFunctionBlock};
+use ironplc_ir::lowered::{Declaration, FirstCall, Owner, PouId, Section, StandardFunctionBlock};
 
-use crate::test_support::lower_whole;
+use crate::test_support::{lower_whole, lower_whole_with, options};
 use crate::PartialProgram;
 
 /// One task running the instance `inst` of the program `main`.
@@ -121,7 +123,7 @@ pou2 function Twice parameters v6 result v7
   assign v7 (truncate 16 (mul i32s (read i32s v6) (const i32s 2)))
 end
 pou3 program main instance v8
-  assign v8^.f1 (truncate 16 (call pou1 i32s (ref v8^.f0) (call pou2 i32s (read i32s v8^.f1))))
+  assign v8^.f1 (truncate 16 (call pou1 i32s (ref v8^.f0) (truncate 16 (call pou2 i32s (read i32s v8^.f1)))))
   assign v0 (add i32s (read i32s v0) (const i32s 1))
 end
 init
@@ -341,6 +343,38 @@ END_PROGRAM
     assert_eq!(unsupported_at(program, source), ["F", ":="]);
 }
 
+/// REQ-LOW-lowering-073: the POU of an `F_TRIG` names the block with the
+/// first-call alternative the options select, so no backend reads the
+/// option.
+#[test]
+fn into_program_when_f_trig_then_pou_names_selected_first_call() {
+    let source = format!(
+        "
+PROGRAM main
+  VAR edge : F_TRIG; END_VAR
+  edge(CLK := FALSE);
+END_PROGRAM
+{CONFIGURATION}"
+    );
+    for (selected, lowered) in [
+        (FTrigFirstCall::Edge, FirstCall::Edge),
+        (FTrigFirstCall::NoEdge, FirstCall::NoEdge),
+    ] {
+        let options = CompilerOptions {
+            policy_f_trig_first_call: selected,
+            ..options()
+        };
+        let program = lower_whole_with(&source, &options);
+        let f_trig = pou(&program, "F_TRIG");
+
+        assert_eq!(
+            program.standard_block(f_trig),
+            Some(StandardFunctionBlock::FTrig(lowered)),
+            "{selected:?}"
+        );
+    }
+}
+
 /// REQ-LOW-ir-203: a standard function block has no body in the library,
 /// so its POU stands for the block, which the type of its name is, and the
 /// program is whole without a body for it.
@@ -348,18 +382,18 @@ END_PROGRAM
 fn into_program_when_standard_function_block_then_pou_names_block() {
     let program = whole(
         "
-FUNCTION_BLOCK CTU_INT
+FUNCTION_BLOCK CTU_UINT
   VAR_INPUT CU : BOOL; END_VAR
 END_FUNCTION_BLOCK
 PROGRAM main
-  VAR timer : TON; counter : CTU_INT; END_VAR
+  VAR timer : TON; counter : CTU_UINT; END_VAR
   timer(IN := TRUE, PT := T#1s);
   counter(CU := TRUE);
 END_PROGRAM
 ",
     );
     let ton = pou(&program, "TON");
-    let user = pou(&program, "CTU_INT");
+    let user = pou(&program, "CTU_UINT");
     assert_eq!(
         program.standard_block(ton),
         Some(StandardFunctionBlock::Ton)

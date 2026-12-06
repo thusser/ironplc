@@ -3,7 +3,7 @@
 //! See section 3.
 use crate::common::{
     AddressAssignment, BitStringLiteral, ConstantKind, EnumeratedValue, GenericTypeName, Integer,
-    IntegerLiteral, SignedInteger, Subrange,
+    IntegerLiteral, SignedInteger, Subrange, VarDecl,
 };
 use crate::core::{Id, Located, SourceSpan};
 use crate::type_id::TypeId;
@@ -423,6 +423,24 @@ pub struct MethodCall {
     pub position: SourceSpan,
 }
 
+/// A call of the body of the function block the enclosing block extends:
+/// `SUPER^();` (OOP extension). It runs the base block's body on the
+/// instance the enclosing block is running on, as `SUPER^.M()` runs the
+/// base block's method `M` on it.
+///
+/// The argument list is always empty: an argument passed this way is not
+/// known to be accepted by any target, so it is not parsed. `THIS^()` is not
+/// parsed either.
+#[derive(Debug, PartialEq, Clone, Recurse, Located)]
+pub struct BaseBodyCall {
+    /// The `SUPER^` the body is called through. Its kind is always
+    /// [`SelfRefKind::Super`]. Holding the reference itself means every
+    /// pass that checks `SUPER^` has a base checks this call too.
+    pub base: SelfRefVariable,
+    /// Spans `SUPER` through the closing parenthesis.
+    pub position: SourceSpan,
+}
+
 /// A binary expression that produces a Boolean result by comparing operands.
 ///
 /// See section 3.3.1.
@@ -467,6 +485,23 @@ pub struct ImplicitConversion {
     /// What the conversion does with a value its type does not hold.
     #[recurse(ignore)]
     pub kind: ConversionKind,
+}
+
+/// The value of an input a call of a standard function omits
+/// ([`ExprKind::OmittedInput`]).
+#[derive(Debug, Clone, PartialEq, Recurse)]
+pub struct OmittedInput {
+    /// Synthesized: the program did not write the input.
+    pub span: SourceSpan,
+    /// The input as a variable of the type the call gives it, whose
+    /// completed initializer is the value the input takes.
+    ///
+    /// The analyzer's initial value pass writes it for an input of an
+    /// array, a structure or a function block type, whose value no
+    /// expression can write, and replaces any other input it types with
+    /// its value. `None` before that pass.
+    #[recurse(ignore)]
+    pub start: Option<Box<VarDecl>>,
 }
 
 /// What an [`ImplicitConversion`] does with a value outside the range of the
@@ -618,6 +653,21 @@ impl Expr {
         }
     }
 
+    /// The value of an input the enclosing call omits
+    /// ([`ExprKind::OmittedInput`]), at a synthesized span.
+    pub fn omitted_input() -> Expr {
+        Expr::new(ExprKind::OmittedInput(Box::new(OmittedInput {
+            span: SourceSpan::synthesized(),
+            start: None,
+        })))
+    }
+
+    /// Whether this is the value of an input the enclosing call omits
+    /// ([`ExprKind::OmittedInput`]).
+    pub fn is_omitted_input(&self) -> bool {
+        matches!(self.kind, ExprKind::OmittedInput(_))
+    }
+
     /// Returns this expression, recording `span` as where it was written.
     ///
     /// The parser calls this wherever the expression is written with tokens
@@ -689,6 +739,7 @@ impl Located for ExprKind {
             ExprKind::Deref(expr) => expr.span(),
             ExprKind::ImplicitConversion(conversion) => conversion.value.span(),
             ExprKind::CallOutput(output) => output.span(),
+            ExprKind::OmittedInput(omitted) => omitted.span.clone(),
             ExprKind::Null(span) => span.clone(),
         }
     }
@@ -723,6 +774,17 @@ pub enum ExprKind {
     /// an output assignment ([`Output::value`]), and nowhere else. A backend
     /// reads it from wherever the call it compiles leaves that output.
     CallOutput(Id),
+    /// The value of an input that the enclosing call of a standard function
+    /// does not supply.
+    ///
+    /// The parser never produces one: the analyzer writes it as the value of
+    /// each input a formal call of a standard function omits, and nowhere
+    /// else, so that the call lists one input for each input the function
+    /// declares, in declaration order. Its type is the one the input has in
+    /// the call, and its value that type's default, which the analyzer
+    /// writes in its place before lowering. The span is synthesized: the
+    /// program did not write it.
+    OmittedInput(Box<OmittedInput>),
     Null(SourceSpan),
 }
 
@@ -800,6 +862,8 @@ impl fmt::Display for ExprKind {
             ExprKind::ImplicitConversion(conversion) => write!(f, "{}", conversion.value),
             // Not source syntax: it is written as the output it reads.
             ExprKind::CallOutput(output) => write!(f, "{output}"),
+            // Not source syntax, and the program wrote nothing for it.
+            ExprKind::OmittedInput(_) => write!(f, "<omitted>"),
             ExprKind::Null(_) => write!(f, "NULL"),
         }
     }
@@ -973,6 +1037,7 @@ pub enum StmtKind {
     // Function and function block control
     FbCall(FbCall),
     MethodCall(MethodCall),
+    BaseBodyCall(BaseBodyCall),
     // Selection statements
     If(If),
     Case(Case),
@@ -996,6 +1061,7 @@ impl Located for StmtKind {
             StmtKind::Assignment(a) => a.span(),
             StmtKind::FbCall(f) => f.span(),
             StmtKind::MethodCall(m) => m.span(),
+            StmtKind::BaseBodyCall(b) => b.span(),
             StmtKind::If(i) => i.span(),
             StmtKind::Case(c) => c.span(),
             StmtKind::For(f) => f.span(),

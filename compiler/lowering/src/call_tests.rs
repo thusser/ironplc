@@ -33,6 +33,28 @@ fn lower_statement_when_shift_or_rotate_then_intrinsic_call() {
     );
 }
 
+/// `SHL` of a `BYTE` or `WORD` drops the bits it moves above the width, so
+/// its result is narrowed back to the width at once, before a `SHR` or a store
+/// to a wider place sees it.
+#[test]
+fn lower_statement_when_shl_of_narrow_bit_string_then_truncated() {
+    let outcome = lower(
+        "PROGRAM main VAR b : BYTE; w : WORD; d : DWORD; END_VAR
+            b := SHR(SHL(b, 7), 4);
+            d := SHL(w, 12);
+         END_PROGRAM",
+        "main",
+    );
+    assert_eq!(
+        outcome.statements,
+        [
+            "assign v0^.f0 (truncate 8 (call shr_u32 i32u (truncate 8 (call shl_u32 i32u \
+             (read i32u v0^.f0) (const i32s 7))) (const i32s 4)))",
+            "assign v0^.f2 (truncate 16 (call shl_u32 i32u (read i32u v0^.f1) (const i32s 12)))",
+        ]
+    );
+}
+
 /// REQ-LOW-lowering-100: a bit or partial read is the same shift and mask
 /// over a read of its base, whatever the base's shape; a bit is compared
 /// with zero.
@@ -361,7 +383,8 @@ fn lower_statement_when_mux_then_intrinsic_with_each_input() {
 
 /// An explicit conversion is a `Convert` where the operation type changes,
 /// then a `Truncate` where the target's storage narrows. A conversion to
-/// `BOOL` is a comparison with zero.
+/// `BOOL` is a comparison with zero, and one from a real rounds first
+/// (REQ-LOW-lowering-213).
 #[test]
 fn lower_statement_when_conversion_then_convert_then_truncate() {
     let outcome = lower(
@@ -383,7 +406,7 @@ fn lower_statement_when_conversion_then_convert_then_truncate() {
         outcome.statements,
         [
             "assign v0^.f1 (convert f32 (read i32s v0^.f0))",
-            "assign v0^.f2 (truncate 16 (convert i32s (read f32 v0^.f1)))",
+            "assign v0^.f2 (truncate 16 (convert i32s (call round_even_f32 f32 (read f32 v0^.f1))))",
             "assign v0^.f0 (convert i32s (read i64s v0^.f3))",
             "assign v0^.f4 (convert i32u (read i32s v0^.f0))",
             "assign v0^.f5 (truncate 8 (read i32s v0^.f2))",
@@ -392,6 +415,35 @@ fn lower_statement_when_conversion_then_convert_then_truncate() {
             "assign v0^.f0 (read i32s v0^.f8)",
             // The `REAL` the conversion returns is widened to the `LREAL`.
             "assign v0^.f9 (convert f64 (convert f32 (read i32s v0^.f2)))",
+        ]
+    );
+}
+
+/// REQ-LOW-lowering-213: an explicit conversion from a real to a type that
+/// is not a real rounds the real, half to even, at its own type before it
+/// converts: to an unsigned integer, a bit string or a duration as to a
+/// signed integer. A conversion between reals does not round.
+#[test]
+fn lower_statement_when_conversion_from_real_then_round_even_then_convert() {
+    let outcome = lower(
+        "PROGRAM main VAR r : REAL; lr : LREAL; u : UDINT; w : WORD; t : TIME;
+             l : LINT; END_VAR
+            u := LREAL_TO_UDINT(lr);
+            w := REAL_TO_WORD(r);
+            t := LREAL_TO_TIME(lr);
+            l := LREAL_TO_LINT(lr);
+            lr := REAL_TO_LREAL(r);
+         END_PROGRAM",
+        "main",
+    );
+    assert_eq!(
+        outcome.statements,
+        [
+            "assign v0^.f2 (convert i32u (call round_even_f64 f64 (read f64 v0^.f1)))",
+            "assign v0^.f3 (truncate 16 (convert i32u (call round_even_f32 f32 (read f32 v0^.f0))))",
+            "assign v0^.f4 (convert i32s (call round_even_f64 f64 (read f64 v0^.f1)))",
+            "assign v0^.f5 (convert i64s (call round_even_f64 f64 (read f64 v0^.f1)))",
+            "assign v0^.f1 (convert f64 (read f32 v0^.f0))",
         ]
     );
 }
@@ -611,6 +663,67 @@ fn lower_statement_when_selection_of_bit_string_temporal_or_enumeration_then_int
             "assign v0^.f3 (read i32u v0^.f3)",
             "assign v0^.f4 (call mux_i32 i32s (const i32s 1) (read i32s v0^.f4) \
              (read i32s v0^.f4))",
+        ]
+    );
+}
+
+/// REQ-LOW-lowering-147: `MIN`, `MAX` and `LIMIT` of a bit string, a time or
+/// a date are the intrinsic at the type it is operated at, as of a number: a
+/// `WORD` and a `DATE` at the unsigned 32-bit integer and a `TIME` at the
+/// signed one, folded from the left past two inputs.
+#[test]
+fn lower_statement_when_min_max_or_limit_of_bit_string_or_temporal_then_intrinsic_at_operation_type(
+) {
+    let outcome = lower(
+        "PROGRAM main VAR w : WORD; t : TIME; d : DATE; END_VAR
+            w := MAX(w, w);
+            t := MIN(t, t, T#1s);
+            d := LIMIT(d, d, d);
+         END_PROGRAM",
+        "main",
+    );
+    let (w, t, d) = (
+        "(read i32u v0^.f0)",
+        "(read i32s v0^.f1)",
+        "(read i32u v0^.f2)",
+    );
+    assert_eq!(
+        outcome.statements,
+        [
+            format!("assign v0^.f0 (truncate 16 (call max_u32 i32u {w} {w}))"),
+            format!(
+                "assign v0^.f1 (call min_i32 i32s (call min_i32 i32s {t} {t}) (const i32s 1000))"
+            ),
+            format!("assign v0^.f2 (call limit_u32 i32u {d} {d} {d})"),
+        ]
+    );
+}
+
+/// REQ-LOW-lowering-207: `MIN`, `MAX` and `LIMIT` of `BOOL`s are their inputs
+/// joined from the left by `AND` and `OR`, as `FALSE` is less than `TRUE`:
+/// `MIN` the `AND` of every input, `MAX` the `OR`, and `LIMIT(MN, IN, MX)`
+/// `(MN OR IN) AND MX`. No `Intrinsic` is called.
+#[test]
+fn lower_statement_when_min_max_or_limit_of_bools_then_and_or_folded_from_the_left() {
+    let outcome = lower(
+        "PROGRAM main VAR a : BOOL; b : BOOL; c : BOOL; END_VAR
+            a := MIN(a, b, c);
+            a := MAX(a, b);
+            a := LIMIT(a, b, TRUE);
+         END_PROGRAM",
+        "main",
+    );
+    let (a, b, c) = (
+        "(read bool v0^.f0)",
+        "(read bool v0^.f1)",
+        "(read bool v0^.f2)",
+    );
+    assert_eq!(
+        outcome.statements,
+        [
+            format!("assign v0^.f0 (bool_and bool (bool_and bool {a} {b}) {c})"),
+            format!("assign v0^.f0 (bool_or bool {a} {b})"),
+            format!("assign v0^.f0 (bool_and bool (bool_or bool {a} {b}) (const bool true))"),
         ]
     );
 }

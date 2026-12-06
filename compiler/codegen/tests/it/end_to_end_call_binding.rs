@@ -22,14 +22,14 @@ fn options() -> CompilerOptions {
 #[spec_test(REQ_CB_codegen_001)]
 fn end_to_end_when_user_block_named_like_standard_then_runs_user_block() {
     let source = "
-FUNCTION_BLOCK CTU_INT
+FUNCTION_BLOCK CTU_UINT
 VAR_INPUT CU : BOOL; END_VAR
 VAR_OUTPUT CV : INT; END_VAR
 CV := 42;
 END_FUNCTION_BLOCK
 
 PROGRAM main
-VAR c : CTU_INT; cv : INT; END_VAR
+VAR c : CTU_UINT; cv : INT; END_VAR
 c(CU := TRUE);
 cv := c.CV;
 END_PROGRAM
@@ -221,6 +221,128 @@ r := p.joined;
 END_PROGRAM"
     );
     assert_run_with(&source, &CompilerOptions::default(), &[("r", 15i64)]);
+}
+
+#[spec_test(REQ_CB_codegen_051)]
+fn end_to_end_when_function_input_omitted_then_starts_from_initial_value() {
+    let source = "
+FUNCTION SCALE : INT
+VAR_INPUT x : INT; k : INT := 3; off : INT := -1; END_VAR
+SCALE := x * k + off;
+END_FUNCTION
+
+PROGRAM main
+VAR y : INT; z : INT; w : INT; END_VAR
+y := SCALE(x := 4);
+z := SCALE(k := 5);
+w := SCALE();
+END_PROGRAM
+";
+    assert_run_with(
+        source,
+        &CompilerOptions::default(),
+        &[("y", 11i64), ("z", -1i64), ("w", -1i64)],
+    );
+}
+
+/// The issue's own program (#2643): the omitted `MN` is 0.
+#[spec_test(REQ_CB_codegen_052)]
+fn end_to_end_when_standard_function_input_omitted_then_takes_default_of_its_type() {
+    let source = "
+PROGRAM main
+VAR a : INT; b : INT := 9; c : INT := -3; d : INT; END_VAR
+a := LIMIT(IN := b, MX := 5);
+d := LIMIT(MX := 5, IN := c);
+END_PROGRAM
+";
+    assert_run_with(
+        source,
+        &CompilerOptions::default(),
+        &[("a", 5i64), ("d", 0i64)],
+    );
+}
+
+/// An omitted selector is `FALSE` or 0, so it selects the first input, an
+/// omitted declared input of an extensible function is 0, and an omitted
+/// integer such as a shift's count or a length is an integer 0.
+#[spec_test(REQ_CB_codegen_052)]
+fn end_to_end_when_selector_extensible_or_integer_input_omitted_then_zero_or_false() {
+    let source = "
+PROGRAM main
+VAR
+    sel_first : DINT; sel_true : DINT; mux_first : DINT;
+    sum : DINT; product : DINT; largest : DINT;
+    shifted : WORD; w : WORD := 16#0F;
+    joined : INT; left : INT; s : STRING := 'abc';
+END_VAR
+sel_first := SEL(IN1 := 7);
+sel_true := SEL(G := TRUE, IN1 := 7);
+mux_first := MUX(IN0 := 4, IN1 := 6);
+sum := ADD(IN1 := 3);
+product := MUL(IN1 := 3);
+largest := MAX(IN1 := -2);
+shifted := SHL(IN := w);
+joined := LEN(CONCAT(IN1 := s));
+left := LEN(LEFT(IN := s));
+END_PROGRAM
+";
+    assert_run_with(
+        source,
+        &CompilerOptions::default(),
+        &[
+            ("sel_first", 0i64),
+            ("sel_true", 7i64),
+            ("mux_first", 4i64),
+            ("sum", 3i64),
+            ("product", 0i64),
+            ("largest", 0i64),
+            ("shifted", 15i64),
+            ("joined", 3i64),
+            ("left", 0i64),
+        ],
+    );
+}
+
+/// An input of a structure type that `SEL` or `MUX` omits is its type's
+/// default, which the call stores when it selects it.
+#[spec_test(REQ_CB_codegen_053)]
+fn end_to_end_when_selection_aggregate_input_omitted_then_default_of_its_type() {
+    let source = "
+TYPE Point : STRUCT x : DINT := 1; y : DINT := 2; END_STRUCT; END_TYPE
+
+PROGRAM main
+VAR
+    b : BOOL;
+    p : Point := (x := 7, y := 8);
+    sel_default : Point; sel_given : Point; mux_default : Point;
+    a : ARRAY[1..2] OF DINT := [5, 6]; arr : ARRAY[1..2] OF DINT := [8, 9];
+    sel_default_x : DINT; sel_default_y : DINT; sel_given_x : DINT; mux_default_y : DINT;
+    arr_1 : DINT; arr_2 : DINT;
+END_VAR
+sel_default := SEL(G := b, IN1 := p);
+sel_given := SEL(G := TRUE, IN1 := p);
+mux_default := MUX(K := 1, IN0 := p);
+arr := SEL(G := FALSE, IN1 := a);
+sel_default_x := sel_default.x;
+sel_default_y := sel_default.y;
+sel_given_x := sel_given.x;
+mux_default_y := mux_default.y;
+arr_1 := arr[1];
+arr_2 := arr[2];
+END_PROGRAM
+";
+    assert_run_with(
+        source,
+        &CompilerOptions::default(),
+        &[
+            ("sel_default_x", 1i64),
+            ("sel_default_y", 2i64),
+            ("sel_given_x", 7i64),
+            ("mux_default_y", 2i64),
+            ("arr_1", 0i64),
+            ("arr_2", 0i64),
+        ],
+    );
 }
 
 /// A block whose method joins its two inputs as tens and ones.

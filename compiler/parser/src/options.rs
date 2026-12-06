@@ -16,7 +16,7 @@ use std::fmt;
 use std::str::FromStr;
 
 pub use ironplc_container::policy::{
-    BehaviorPolicy, StringToNumFailure, StringToNumNonNumeric, UnknownAlternative,
+    BehaviorPolicy, FTrigFirstCall, StringToNumFailure, StringToNumNonNumeric, UnknownAlternative,
 };
 
 /// A named configuration preset that sets the IEC edition and
@@ -211,10 +211,21 @@ macro_rules! define_compiler_options {
             ),* $(,)?
         }
     ) => {
-        #[derive(Debug, Default, Clone, Copy)]
+        #[derive(Debug, Clone, Copy)]
         pub struct CompilerOptions {
             $(pub $flag_field: bool,)*
             $(pub $policy_field: $policy_type,)*
+        }
+
+        /// The options of the default dialect, strict Edition 2. They are
+        /// its preset rather than every flag off: a flag that names a
+        /// standard feature, such as `allow_extensible_concat`, is on in
+        /// Edition 2 so that a vendor dialect lacking the feature can
+        /// leave it off.
+        impl Default for CompilerOptions {
+            fn default() -> Self {
+                Self::from_dialect(Dialect::default())
+            }
         }
 
         impl CompilerOptions {
@@ -224,7 +235,10 @@ macro_rules! define_compiler_options {
             /// additional extensions on top of the dialect, and individual
             /// policies can be reassigned.
             pub fn from_dialect(dialect: Dialect) -> Self {
-                let mut opts = Self::default();
+                let mut opts = Self {
+                    $($flag_field: false,)*
+                    $($policy_field: $policy_type::default(),)*
+                };
                 $(
                     if [$(Dialect::$dialect),*].contains(&dialect) {
                         opts.$flag_field = true;
@@ -429,10 +443,10 @@ define_compiler_options! {
     [Rusty, Codesys, TwinCat],
     allow_cross_family_conversion,
 
-    "Allow a bare integer literal where a bit-string type is expected (0 -> BYTE)",
-    "--allow-int-literal-to-bit-string",
+    "Allow an integer whose width its context decides, such as TRUNC(r) or 16#0F + 1, where a bit-string type is expected (TRUNC(r) -> WORD)",
+    "--allow-untyped-int-to-bit-string",
     [Rusty, Codesys, TwinCat],
-    allow_int_literal_to_bit_string,
+    allow_untyped_int_to_bit_string,
 
     "Allow arithmetic on bit-string operands (BYTE + 1), treating a bit string as the unsigned integer of its width",
     "--allow-bit-string-arithmetic",
@@ -518,6 +532,41 @@ define_compiler_options! {
     [TwinCat],
     allow_pou_header_semicolon,
 
+    "Allow a call argument with no value (b :=, or Error=> ,), which is the same as leaving it out",
+    "--allow-omitted-call-argument",
+    [Codesys, TwinCat],
+    allow_omitted_call_argument,
+
+    "Allow a trailing comma before the closing parenthesis of a call's argument list",
+    "--allow-trailing-call-comma",
+    [Codesys, TwinCat],
+    allow_trailing_call_comma,
+
+    "Allow Type.value as the spelling of a qualified enumerated value, besides Type#value",
+    "--allow-dotted-enum-value",
+    [Codesys, TwinCat],
+    allow_dotted_enum_value,
+
+    "Allow CONCAT of more than two strings, as IEC 61131-3 declares it extensible (CODESYS and TwinCAT declare it with two inputs)",
+    "--allow-extensible-concat",
+    [Iec61131_3Ed2, Iec61131_3Ed3, Rusty],
+    allow_extensible_concat,
+
+    "Allow a library prefix on a type name (TcUnit.FB_TestSuite)",
+    "--allow-qualified-type-names",
+    [Codesys, TwinCat],
+    allow_qualified_type_names,
+
+    "Allow a function block instance declared in VAR_TEMP, which starts again on every execution of the POU that declares it",
+    "--allow-var-temp-fb-instances",
+    [Rusty, Codesys, TwinCat],
+    allow_var_temp_fb_instances,
+
+    "Allow CTU_INT, CTD_INT and CTUD_INT, the IEC 61131-3:2013 names of the INT counters CTU, CTD and CTUD",
+    "--allow-int-counter-names",
+    [Iec61131_3Ed3],
+    allow_int_counter_names,
+
     policies {
         "What STRING_TO_<numeric> treats as convertible when the string has non-numeric characters",
         "--policy-string-to-num-non-numeric",
@@ -530,6 +579,12 @@ define_compiler_options! {
         StringToNumFailure,
         [Rusty => Zero, Codesys => Zero, TwinCat => Zero],
         policy_string_to_num_failure,
+
+        "Whether F_TRIG reports a falling edge on its first call when CLK is FALSE",
+        "--policy-f-trig-first-call",
+        FTrigFirstCall,
+        [Rusty => NoEdge, Codesys => NoEdge, TwinCat => NoEdge],
+        policy_f_trig_first_call,
     }
 }
 

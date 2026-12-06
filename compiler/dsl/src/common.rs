@@ -690,8 +690,18 @@ impl fmt::Display for BitStringLiteral {
 /// Types are all identifiers but we use a separate structure
 /// because it is convenient to treat types and other identifiers
 /// separately.
-#[derive(Clone, Debug, PartialEq, Recurse, Located)]
+#[derive(Clone, Debug, Recurse, Located)]
 pub struct TypeName {
+    /// The library prefix written before the name (`BROTLib` in
+    /// `BROTLib.E_Blink`), or `None` for a name written without one.
+    ///
+    /// The prefix is kept so the source text is reproduced as written. It
+    /// takes no part in equality, hashing or lookup: a library's names are
+    /// flat (`specs/design/compatibility-libraries.md`), so `BROTLib.E_Blink`
+    /// finds the type `E_Blink` names. That the prefix names the library
+    /// that declares the type is a rule of the analyzer.
+    #[recurse(ignore)]
+    pub qualifier: Option<Id>,
     #[located(delegate)]
     pub id: Id,
 }
@@ -699,11 +709,31 @@ pub struct TypeName {
 impl TypeName {
     /// Converts a `&str` into an `Identifier`.
     pub fn from(str: &str) -> Self {
-        Self { id: Id::from(str) }
+        Self {
+            qualifier: None,
+            id: Id::from(str),
+        }
     }
 
     pub fn from_id(id: &Id) -> Self {
-        Self { id: id.clone() }
+        Self {
+            qualifier: None,
+            id: id.clone(),
+        }
+    }
+
+    /// A name written with the library prefix `qualifier`.
+    pub fn qualified(qualifier: Id, id: Id) -> Self {
+        Self {
+            qualifier: Some(qualifier),
+            id,
+        }
+    }
+}
+
+impl PartialEq for TypeName {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
     }
 }
 
@@ -717,6 +747,15 @@ impl Hash for TypeName {
 
 impl fmt::Display for TypeName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The category of an untyped literal, or of a bitwise operation on
+        // untyped literals, has a name no source text writes; a diagnostic
+        // shows it as the IEC 61131-3 category it is closest to.
+        if let Ok(
+            generic @ (GenericTypeName::UnsignedIntLiteral | GenericTypeName::UntypedBitString),
+        ) = GenericTypeName::try_from(&self.id)
+        {
+            return f.write_str(generic.as_str());
+        }
         write!(f, "{}", self.id)
     }
 }
@@ -1249,10 +1288,43 @@ pub enum GenericTypeName {
     AnyString,
     /// Matches date/time types (DATE, TIME_OF_DAY, DATE_AND_TIME)
     AnyDate,
+    /// The category of an unsigned integer literal written without a type
+    /// prefix, such as `16#A5`, `2#1010` or `165`.
+    ///
+    /// This is not an IEC 61131-3 generic type, and no declaration can name
+    /// it: its name ([`GenericTypeName::UNSIGNED_INT_LITERAL_NAME`]) is not
+    /// an identifier. It exists so that an untyped literal can be told apart
+    /// from an integer whose type its context picks, such as the result of
+    /// `TRUNC`, which is `ANY_INT`. It matches what `ANY_INT` matches, and is
+    /// shown as `ANY_INT`; where a bit string is expected, the analyzer also
+    /// accepts it as one (ADR-0067).
+    UnsignedIntLiteral,
+    /// The category of a bitwise operation (`AND`, `OR`, `XOR`, `NOT`, a
+    /// shift or a rotation) on untyped integer literals, such as
+    /// `16#0F AND 16#F0`: a bit string whose width its context picks.
+    ///
+    /// Like [`GenericTypeName::UnsignedIntLiteral`], it is not an IEC
+    /// 61131-3 generic type and no declaration can name it
+    /// ([`GenericTypeName::UNTYPED_BIT_STRING_NAME`]). It matches `BYTE`,
+    /// `WORD`, `DWORD` and `LWORD`, and is shown as `ANY_BIT`.
+    UntypedBitString,
 }
 
 impl GenericTypeName {
-    /// Returns the string representation of the generic type name.
+    /// The name of [`GenericTypeName::UnsignedIntLiteral`] in a [`TypeName`]
+    /// or an [`Id`]. It contains spaces, so no source text names it.
+    pub const UNSIGNED_INT_LITERAL_NAME: &'static str = "unsigned integer literal";
+
+    /// The name of [`GenericTypeName::UntypedBitString`] in a [`TypeName`] or
+    /// an [`Id`]. It contains a space, so no source text names it.
+    pub const UNTYPED_BIT_STRING_NAME: &'static str = "untyped bit string";
+
+    /// Returns the generic type name as a diagnostic shows it.
+    ///
+    /// This is the name a [`TypeName`] or an [`Id`] holds for every IEC
+    /// 61131-3 generic type. [`GenericTypeName::UnsignedIntLiteral`] is shown
+    /// as `ANY_INT` and [`GenericTypeName::UntypedBitString`] as `ANY_BIT`,
+    /// but each has a name of its own (see [`GenericTypeName::name`]).
     pub fn as_str(&self) -> &'static str {
         match self {
             GenericTypeName::Any => "ANY",
@@ -1265,6 +1337,18 @@ impl GenericTypeName {
             GenericTypeName::AnyBit => "ANY_BIT",
             GenericTypeName::AnyString => "ANY_STRING",
             GenericTypeName::AnyDate => "ANY_DATE",
+            GenericTypeName::UnsignedIntLiteral => "ANY_INT",
+            GenericTypeName::UntypedBitString => "ANY_BIT",
+        }
+    }
+
+    /// Returns the name a [`TypeName`] or an [`Id`] holds for this generic
+    /// type: the name [`GenericTypeName::try_from`] reads back.
+    pub fn name(&self) -> &'static str {
+        match self {
+            GenericTypeName::UnsignedIntLiteral => GenericTypeName::UNSIGNED_INT_LITERAL_NAME,
+            GenericTypeName::UntypedBitString => GenericTypeName::UNTYPED_BIT_STRING_NAME,
+            other => other.as_str(),
         }
     }
 
@@ -1316,7 +1400,7 @@ impl GenericTypeName {
                     ElementaryTypeName::REAL | ElementaryTypeName::LREAL
                 )
             }
-            GenericTypeName::AnyInt => {
+            GenericTypeName::AnyInt | GenericTypeName::UnsignedIntLiteral => {
                 matches!(
                     elementary,
                     ElementaryTypeName::SINT
@@ -1334,6 +1418,15 @@ impl GenericTypeName {
                     elementary,
                     ElementaryTypeName::BOOL
                         | ElementaryTypeName::BYTE
+                        | ElementaryTypeName::WORD
+                        | ElementaryTypeName::DWORD
+                        | ElementaryTypeName::LWORD
+                )
+            }
+            GenericTypeName::UntypedBitString => {
+                matches!(
+                    elementary,
+                    ElementaryTypeName::BYTE
                         | ElementaryTypeName::WORD
                         | ElementaryTypeName::DWORD
                         | ElementaryTypeName::LWORD
@@ -1359,13 +1452,13 @@ impl GenericTypeName {
 
 impl From<GenericTypeName> for Id {
     fn from(value: GenericTypeName) -> Id {
-        Id::from(value.as_str())
+        Id::from(value.name())
     }
 }
 
 impl From<GenericTypeName> for TypeName {
     fn from(value: GenericTypeName) -> TypeName {
-        TypeName::from(value.as_str())
+        TypeName::from(value.name())
     }
 }
 
@@ -1383,6 +1476,8 @@ impl TryFrom<&Id> for GenericTypeName {
             "any_bit" => Ok(GenericTypeName::AnyBit),
             "any_string" => Ok(GenericTypeName::AnyString),
             "any_date" => Ok(GenericTypeName::AnyDate),
+            GenericTypeName::UNSIGNED_INT_LITERAL_NAME => Ok(GenericTypeName::UnsignedIntLiteral),
+            GenericTypeName::UNTYPED_BIT_STRING_NAME => Ok(GenericTypeName::UntypedBitString),
             _ => Err(()),
         }
     }
@@ -1403,7 +1498,9 @@ pub enum DataTypeDeclarationKind {
     /// Derived data type that specifies required storage space for each instance.
     Array(ArrayDeclaration),
     Structure(StructureDeclaration),
-    StructureInitialization(StructureInitializationDeclaration),
+    /// Derived structure type that names another structure type and may
+    /// give some of its elements new default values.
+    StructureInitialization(StructureInitializationTypeDeclaration),
     String(StringDeclaration),
     /// Reference type declaration (REF_TO).
     Reference(ReferenceDeclaration),
@@ -1590,6 +1687,7 @@ impl EnumeratedSpecificationKind {
             .map(|v| EnumeratedValue {
                 type_name: None,
                 value: Id::from(v),
+                dotted: false,
                 explicit_value: None,
             })
             .collect();
@@ -1646,10 +1744,17 @@ impl HasEnumeratedValues for EnumeratedSpecificationValues {
 /// ambiguous.)
 ///
 /// See section 2.3.3.1.
-#[derive(Clone, Debug, PartialEq, Recurse)]
+#[derive(Clone, Debug, Recurse)]
 pub struct EnumeratedValue {
     pub type_name: Option<TypeName>,
     pub value: Id,
+    /// The type name was separated from the value by a period (`Type.value`,
+    /// the TwinCAT/CODESYS spelling) rather than by `#` (`Type#value`). The two
+    /// name the same value; only the rendered text differs. TwinCAT rejects the
+    /// `#` spelling for enumerations, so a rendering must keep the one it was
+    /// given. Not part of equality.
+    #[recurse(ignore)]
+    pub dotted: bool,
     /// Present when this member's value was assigned explicitly
     /// (`member := 5`) in an enum *declaration's* value list -- a
     /// an extension (also standard as of IEC 61131-3:2013).
@@ -1660,11 +1765,20 @@ pub struct EnumeratedValue {
     pub explicit_value: Option<SignedInteger>,
 }
 
+impl PartialEq for EnumeratedValue {
+    fn eq(&self, other: &Self) -> bool {
+        self.type_name == other.type_name
+            && self.value == other.value
+            && self.explicit_value == other.explicit_value
+    }
+}
+
 impl EnumeratedValue {
     pub fn new(value: &str) -> Self {
         EnumeratedValue {
             type_name: None,
             value: Id::from(value),
+            dotted: false,
             explicit_value: None,
         }
     }
@@ -1829,6 +1943,20 @@ pub struct StructureDeclaration {
 pub struct StructureElementDeclaration {
     pub name: Id,
     pub init: InitialValueAssignmentKind,
+}
+
+/// Declares a structure type from another structure type, optionally
+/// giving some of its elements new default values:
+/// `TYPE S2 : S := (f := 1); END_TYPE`.
+///
+/// See section 2.3.3.1.
+#[derive(Clone, Debug, PartialEq, Recurse)]
+pub struct StructureInitializationTypeDeclaration {
+    /// The name of the type this declares (`S2`).
+    pub type_name: TypeName,
+    /// The base structure type (`S`) and the element values that replace
+    /// its defaults.
+    pub init: StructureInitializationDeclaration,
 }
 
 /// See section 2.3.3.1.
@@ -2133,6 +2261,7 @@ impl VarDecl {
                     initial_value: Some(EnumeratedValue {
                         type_name: None,
                         value: Id::from(initial_value),
+                        dotted: false,
                         explicit_value: None,
                     }),
                 },
@@ -2532,6 +2661,10 @@ pub enum LateResolvedInitialValue {
     /// `Red`: an enumeration's value, or a named constant for any other
     /// type.
     Value(Id),
+    /// `Colors.Red`: an enumeration's value written with its type, or a
+    /// constant reached through a name (`GVL.limit`). TwinCAT allows the
+    /// second for any type, so only the type resolver can tell which this is.
+    Dotted(Box<EnumeratedValue>),
 }
 
 impl InitialValueAssignmentKind {
@@ -3445,6 +3578,60 @@ mod tests {
         assert_eq!(GenericTypeName::AnyBit.as_str(), "ANY_BIT");
         assert_eq!(GenericTypeName::AnyString.as_str(), "ANY_STRING");
         assert_eq!(GenericTypeName::AnyDate.as_str(), "ANY_DATE");
+        assert_eq!(GenericTypeName::UnsignedIntLiteral.as_str(), "ANY_INT");
+        assert_eq!(GenericTypeName::UntypedBitString.as_str(), "ANY_BIT");
+    }
+
+    #[test]
+    fn generic_type_name_when_untyped_bit_string_then_name_reads_back_but_not_as_any_bit() {
+        let name: TypeName = GenericTypeName::UntypedBitString.into();
+
+        assert_eq!(
+            GenericTypeName::try_from(&name.id),
+            Ok(GenericTypeName::UntypedBitString)
+        );
+        assert_ne!(name, TypeName::from("ANY_BIT"));
+        assert_eq!(name.to_string(), "ANY_BIT");
+    }
+
+    #[test]
+    fn generic_type_name_is_compatible_with_when_untyped_bit_string_then_matches_multibit_strings()
+    {
+        let bits = GenericTypeName::UntypedBitString;
+
+        assert!(bits.is_compatible_with(&ElementaryTypeName::BYTE));
+        assert!(bits.is_compatible_with(&ElementaryTypeName::LWORD));
+        assert!(!bits.is_compatible_with(&ElementaryTypeName::BOOL));
+        assert!(!bits.is_compatible_with(&ElementaryTypeName::INT));
+    }
+
+    #[test]
+    fn generic_type_name_when_unsigned_int_literal_then_name_reads_back_but_not_as_any_int() {
+        let name: TypeName = GenericTypeName::UnsignedIntLiteral.into();
+
+        assert_eq!(
+            GenericTypeName::try_from(&name.id),
+            Ok(GenericTypeName::UnsignedIntLiteral)
+        );
+        assert_ne!(name, TypeName::from("ANY_INT"));
+    }
+
+    #[test]
+    fn display_when_unsigned_int_literal_type_name_then_any_int() {
+        let name: TypeName = GenericTypeName::UnsignedIntLiteral.into();
+
+        assert_eq!(name.to_string(), "ANY_INT");
+    }
+
+    #[test]
+    fn generic_type_name_is_compatible_with_when_unsigned_int_literal_then_matches_any_int() {
+        let literal = GenericTypeName::UnsignedIntLiteral;
+
+        assert!(literal.is_compatible_with(&ElementaryTypeName::SINT));
+        assert!(literal.is_compatible_with(&ElementaryTypeName::ULINT));
+        assert!(!literal.is_compatible_with(&ElementaryTypeName::REAL));
+        assert!(!literal.is_compatible_with(&ElementaryTypeName::BYTE));
+        assert!(!literal.is_compatible_with(&ElementaryTypeName::BOOL));
     }
 
     #[test]

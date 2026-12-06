@@ -29,6 +29,7 @@ pub(super) fn structure(
         scratch_var_index,
         string_array_descs: slots.string_arrays.into_iter().collect(),
         element_strings: element_strings(slots.element_strings),
+        regions: slots.regions.into_iter().collect(),
     }
 }
 
@@ -57,6 +58,7 @@ pub(super) fn struct_array(
         dimensions: dimensions.clone(),
         scratch_var_index,
         element_strings: element_strings(slots.element_strings),
+        regions: slots.regions.into_iter().collect(),
     })
 }
 

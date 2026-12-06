@@ -103,6 +103,19 @@ impl<'a> LibraryRenderer<'a> {
         Ok(())
     }
 
+    /// Writes a type name as the source wrote it, with its library prefix.
+    /// Raw writes around the `.`, since `write_ws` would put a space after it.
+    fn write_type_name(&mut self, name: &TypeName) {
+        match &name.qualifier {
+            Some(qualifier) => {
+                self.write_ws(qualifier.original().as_str());
+                self.write(".");
+                self.write(name.id.original().as_str());
+            }
+            None => self.write_ws(name.id.original().as_str()),
+        }
+    }
+
     fn write_ws(&mut self, val: &str) {
         if self.buffer.ends_with('\n') {
             self.buffer.push_str("   ".repeat(self.indents).as_str());
@@ -557,6 +570,14 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
         Ok(())
     }
 
+    fn visit_type_name(&mut self, node: &TypeName) -> Result<Self::Value, Diagnostic> {
+        if node.qualifier.is_none() {
+            return self.visit_id(&node.id);
+        }
+        self.write_type_name(node);
+        Ok(())
+    }
+
     fn visit_enumerated_value(
         &mut self,
         node: &EnumeratedValue,
@@ -567,8 +588,10 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
         // "COLOR RED", found while adding explicit_value rendering below).
         match &node.type_name {
             Some(type_name) => {
-                self.write_ws(type_name.id.original().as_str());
-                self.write("#");
+                self.write_type_name(type_name);
+                // TwinCAT rejects `#` between an enumeration and its value, so the
+                // spelling the source used is the one written back.
+                self.write(if node.dotted { "." } else { "#" });
                 self.write(node.value.original().as_str());
             }
             None => self.visit_id(&node.value)?,
@@ -650,6 +673,16 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
     }
 
     // 2.3.3.1
+    fn visit_structure_initialization_type_declaration(
+        &mut self,
+        node: &StructureInitializationTypeDeclaration,
+    ) -> Result<Self::Value, Diagnostic> {
+        self.visit_type_name(&node.type_name)?;
+        self.write_ws(":");
+        self.visit_structure_initialization_declaration(&node.init)
+    }
+
+    // 2.3.3.1
     fn visit_structure_initialization_declaration(
         &mut self,
         node: &StructureInitializationDeclaration,
@@ -680,6 +713,10 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
                 self.write_ws(":=");
                 self.visit_id(value)?;
             }
+            Some(LateResolvedInitialValue::Dotted(value)) => {
+                self.write_ws(":=");
+                self.visit_enumerated_value(value)?;
+            }
         }
 
         Ok(())
@@ -706,6 +743,11 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
         self.write_ws(":");
 
         self.visit_array_specification_kind(&node.spec)?;
+
+        if !node.init.is_empty() {
+            self.write_ws(":=");
+            self.write_elements(&node.init)?;
+        }
 
         Ok(())
     }
@@ -1626,6 +1668,19 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
         Ok(())
     }
 
+    // OOP extension: `SUPER^();`, a call of the base block's body.
+    fn visit_base_body_call(
+        &mut self,
+        node: &dsl::textual::BaseBodyCall,
+    ) -> Result<Self::Value, Diagnostic> {
+        self.visit_self_ref_variable(&node.base)?;
+        self.write_ws("(");
+        self.write_ws(")");
+        self.write_ws(";");
+        self.newline();
+        Ok(())
+    }
+
     // A method call is rendered by `visit_method_call` in both positions;
     // only the statement form ends with `;`. `RETURN`, `EXIT` and `CONTINUE` have no
     // node to visit, so they are written here.
@@ -1746,8 +1801,15 @@ impl Visitor<Diagnostic> for LibraryRenderer<'_> {
     fn visit_function(&mut self, node: &dsl::textual::Function) -> Result<Self::Value, Diagnostic> {
         self.visit_id(&node.name)?;
 
+        // The analyzer writes an input the call omits into the call, which
+        // the program did not write, so it is left out.
+        let written = node.param_assignment.iter().filter(|param| {
+            !param
+                .input_expr()
+                .is_some_and(dsl::textual::Expr::is_omitted_input)
+        });
         self.write_ws("(");
-        visit_comma_separated!(self, node.param_assignment.iter(), ParamAssignmentKind);
+        visit_comma_separated!(self, written, ParamAssignmentKind);
         self.write_ws(")");
 
         Ok(())

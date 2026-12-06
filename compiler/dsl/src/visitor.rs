@@ -220,6 +220,9 @@ pub trait Visitor<E> {
     dispatch!(StructureElementDeclaration);
 
     // 2.3.3.1
+    dispatch!(StructureInitializationTypeDeclaration);
+
+    // 2.3.3.1
     dispatch!(StructureInitializationDeclaration);
 
     // 2.3.3.1
@@ -402,6 +405,7 @@ pub trait Visitor<E> {
     // 3.2.3
     dispatch!(FbCall);
     dispatch!(MethodCall);
+    dispatch!(BaseBodyCall);
 
     dispatch!(MethodReceiver);
 
@@ -429,6 +433,7 @@ pub trait Visitor<E> {
     dispatch!(UnaryExpr);
 
     dispatch!(ImplicitConversion);
+    dispatch!(OmittedInput);
 
     dispatch!(Function);
 

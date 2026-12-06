@@ -6,6 +6,7 @@
 mod common;
 
 mod arrays;
+mod base_body_call;
 mod case;
 mod comments_and_errors;
 mod conditional_return;
@@ -16,6 +17,7 @@ mod corpus;
 mod daytime_fraction;
 mod dialect_flags;
 mod direct_address;
+mod dotted_enum_value;
 mod duration;
 mod enums;
 mod expression_spans;
@@ -38,6 +40,7 @@ mod pointer_to;
 mod pou_header_semicolon;
 mod pragmas;
 mod property;
+mod qualified_type_names;
 mod radix_subrange_bound;
 mod reference_to;
 mod set_reset_bind;
