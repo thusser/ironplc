@@ -6,6 +6,46 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-06: synced to `main` @ `d9a95d20c` (0.257.0); corpus 195/493
+
+Merged `origin/main` into `twincat-dev` (`35460e4b8`, 66 commits, no conflicts).
+The release build passes; `cargo test` and `just` not run.
+
+- **Merged upstream since the last sync** (all Garret's): library prefixes on type
+  names (#2640) and rejecting a prefix that names the file's own project (#2659),
+  `SUPER^()` as a call of the base body (#2641; #2579 is closed),
+  formal calls that omit `VAR_INPUT` (#2642, #2660), restarting a `VAR_TEMP`
+  function block instance every scan (#2696, P4106 in #2691), and the TcUnit design
+  doc `specs/design/tcunit-support.md` (#2692), which overlaps our #2591.
+- **New issues by Garret in our area:** #2669 to #2673 (library prefixes on calls
+  and globals, `Tc2_Standard.TON`, a `<Namespace>` that differs from the library
+  name, P6011 in the language server for a sibling project). To check against
+  #2590 for duplicates.
+
+**Corpus.** The brotlib repos changed up to 2026-11-24 and the corpus is now 493
+files in 14 projects, so 156/420 is not comparable. Same method as on 2026-11-15.
+Both builds on the same files:
+
+| Build | Pass | P0002 | P2008 | P4088 | P4070 |
+|---|---|---|---|---|---|
+| `main` @ `048528065` (last sync) | 190/493 | 232 | 40 | 4 | 1 |
+| `twincat-dev` @ `35460e4b8` | 195/493 | 73 | 130 | 44 | 10 |
+
+("P0002" etc. count files by their first problem.)
+
+- The prefix parsing frees 159 files from syntax errors, but only 5 pass. The rest
+  stop on `TcUnit.*` and sibling-project names that nothing resolves (P2008, P4088
+  for `EXTENDS`, P4070 for `IMPLEMENTS`). That makes #2590 and #2591 the main
+  blocker now. The six `*Tests` projects pass 10 of 199 files.
+- **Newly passing (6):** BROTLib `FB_FixedCabinet`, `F_CommandRejectText`,
+  `F_TCSCommandText`; MONETcommon `F_CommandRejectText`, `F_StageAbort`;
+  MONETcommonTests `FB_LogRecordingComm`.
+- **Newly failing (1):** IAG50cm `FB_CoverState`, P2011 on
+  `POINTER TO FB_CoverControl`. A knock-on: `FB_CoverControl` still fails to parse
+  on `FB_CoverIdleState(THIS)` (#2578), and the old build stopped before reporting
+  it.
+- #2589 (`GVL.cLimit`) not re-checked.
+
 ## 2026-11-15 (evening): XAE rounds 1 and 2; sibling projects need namespacing
 
 XAE 4024.66, compile plus online reads on the user-mode runtime. Probe sources and
