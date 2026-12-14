@@ -6,6 +6,50 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-14: synced to `main` @ `88f84170f` (0.260.0); corpus 205/493
+
+Fast-forwarded local `main` and merged it into `twincat-dev` (155 commits, no
+conflicts; `twincat-dev` now differs from `main` only by this document).
+Release build only; `cargo test` and `just` not run.
+
+- **Merged upstream since 2026-12-06** (all Garret's, TwinCAT-relevant): reading
+  TwinCAT files only through their project (#2818, ADR-0071) and following
+  independent project files (#2823); method calls through `THIS^`/`SUPER^` and by
+  bare name (#2811 to #2814; #2800 stays open); edges of inherited function block
+  inputs (#2824); a function as a statement (#2825) and without a return type
+  (#2834, #2836); pointer and reference types as globals (#2828, #2829); `UNION`
+  (#2830); VM `advance_to` and variable listings (#2820, #2831, #2838).
+- **Open, Garret's:** #2835 (type name spans), #2837 (BIT, conflicts with current
+  `main` in about ten files), #2842 and #2843 (array element types), #2844 (array
+  bounds as constant expressions, supersedes our #2709), #2839 to #2841 (VM).
+- **Ours:** #2827 (`PROPERTY PUBLIC`) is open, no review, no CI run (only the CLA
+  check; probably awaiting maintainer approval).
+- **#2844 is a draft until someone checks `/`, `MOD` and `**` in a bound in XAE**
+  (only `-`, `*` and parentheses are confirmed, #2701). Probes are in
+  `xae-handover-round5.md`, together with the `.TcTTO` assumptions of #2815.
+
+**Corpus** (same 493 files, variant A, per project; script rewritten, see below):
+
+| Build | Pass | P0002 | P2008 | P4088 | P4007 |
+|---|---|---|---|---|---|
+| `main` @ `88f84170f` | 205/493 | 67 | 133 | 119 | 77 |
+| + #2842 + #2843 | 205/493 | 67 | 133 | 119 | 77 |
+| + #2844 alone | 206/493 | 65 | 133 | 119 | 78 |
+
+- Garret's merged work did not change the pass rate (205 on `57ff31a5c`, 205 now).
+- #2844 passes one more file. The two `ARRAY[..GVL.C]` files also need #2712.
+  P4007 rises by one: a knock-on that was hidden behind the syntax error.
+- #2842 and #2843 change nothing on this corpus. #2844 conflicts with #2843 in
+  `parser.rs` and `problem-codes.csv`, so it was scored on its own.
+- Largest per-file blockers: P4012 162, P2008 133, P4088 119, P4007 77. Not
+  compared with an earlier run for P4012.
+- Per-project pass: AstroBROT 22/22, BROTLib 100/127, HalfBROT 33/41, IAG50cm
+  15/57, MONETcommon 20/33; the test projects pass 12 of 199 (AstroBROTTests 0/18).
+- Script: `per_project.py` takes the `ironplcc` binary, runs `check --dialect
+  twincat` per `.plcproj` directory under `/home/husser/code/brotlib`, and passes
+  a file when no diagnostic has its primary location there (P6011 and P6007 are
+  ignored). It was in the session scratchpad and is not kept in the repo.
+
 ## 2026-12-06: synced to `main` @ `d9a95d20c` (0.257.0); corpus 195/493
 
 Merged `origin/main` into `twincat-dev` (`35460e4b8`, 66 commits, no conflicts).
