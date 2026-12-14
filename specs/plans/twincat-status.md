@@ -6,6 +6,56 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-14 (later): XAE round 5; array bounds (#2844) and task files (#2815)
+
+XAE 4024.66 (tctool 0.4.1), probes in `xae-handover-round5.md`. Posted on
+[#2844](https://github.com/ironplc/ironplc/pull/2844#issuecomment-7707881998) and
+[#2815](https://github.com/ironplc/ironplc/issues/2815#issuecomment-7707986859),
+with the PouCall order follow-up in
+[#2815](https://github.com/ironplc/ironplc/issues/2815#issuecomment-7708016389).
+`UPPER_BOUND` on a fixed array is rejected in this build, so bounds were read
+online as `SIZEOF(a)/SIZEOF(INT)` over ADS plus the lower bound (and constant
+indices, which XAE range-checks at compile time).
+
+**Operators in an array bound** (`N : INT := 4`; the answer to #2844's open question):
+
+| Bound | XAE |
+|---|---|
+| `N / 2` | compiles, 2 (`N := 5` also 2, truncates) |
+| `N MOD 3` | compiles, 1 |
+| `N ** 2` | rejected, parse error (`'] or ,' expected instead of '**'`) |
+| `(N + 1) / 2`, `-N + 8`, `-N..N` | compile, 2, 4, -4..4 |
+| `N / 0` | rejected, "does not evaluate to a valid signed integer constant" |
+| REAL constant | rejected, `Cannot convert type 'REAL' to type 'ANY_INT'` |
+| `U - 1` with `U : UINT := 0` | rejected, same text as division by zero |
+| constant with an expression initializer (`N2 := N * 2`) | compiles, 0..8 |
+| `SIZEOF(INT)`, `INT_TO_UINT(N)` | compile, 0..2, 0..4 |
+| `GVL_P.M - 1` (qualified_only GVL) | compiles, 0..2 |
+
+A local `VAR CONSTANT` behaves like the global. So `/` and `MOD` are accepted
+and `**` is not: #2844 should drop `**`, and the `twincat` dialect should
+reject it in the parser. XAE also accepts `SIZEOF` and a function call in a
+bound, which IronPLC reports as P4117.
+
+**Task files** (#2815; the checklist is Garret's, so nothing is ticked):
+
+- Contradicted: the `.TcTTO` is not authoritative. The `.tsproj` task and the
+  `.TcTTO` must agree on priority and cycle time or the build fails
+  (`No Task below System->Tasks exists with Priority 20 and CycleTime 20ms !`).
+  Two `.TcTTO` files are allowed and both tasks ran. A `CONFIGURATION` in ST
+  compiled with 0 errors and 0 warnings (empty body, effect not checked).
+- Confirmed: units are µs in `.TcTTO`, 100 ns in `<Task CycleTime>`, ns in
+  `<Context><CycleTime>`. A lower priority number runs first (ordering only, not
+  preemption). Uncalled programs are not instantiated. A task that calls nothing
+  runs nothing. A `<PouCall>` naming a function block is rejected. Several
+  `<PouCall>` run in document order (MAIN listed first in both orderings).
+- Not settled: CycleTime 0 and 1.5 ms both compile when all three files agree,
+  but running them crashed the user-mode runtime twice each, so freewheeling was
+  not observed. A missing or non-integer `<Priority>` fails the build with
+  warnings only (not run online). Instance name, ignored elements, watchdog
+  and core assignment not tested.
+- Runtime restart after a crash: `Start-ScheduledTask 'TwinCAT UmRT_Default'`.
+
 ## 2026-12-14: synced to `main` @ `88f84170f` (0.260.0); corpus 205/493
 
 Fast-forwarded local `main` and merged it into `twincat-dev` (155 commits, no
