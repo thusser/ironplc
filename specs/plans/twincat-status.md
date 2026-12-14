@@ -6,6 +6,63 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-14 (late, 2): non-test blockers ranked; interface calls and tier 1
+
+**Ranking** (non-test, variant B, `main` + #2844, 101 failing files; causes per
+file, "alone" = files that pass if only this cause is fixed; script `rank.py`
+in the session scratchpad, not kept):
+
+| Cause | Files | Alone |
+|---|---|---|
+| syntax: method call through a pointer (`pDome^.SetState`) | 20 | 20 |
+| `ADSLOG_MSGTYPE_*` undefined (`Tc2_System`) | 19 | 4 |
+| P9999: method call through an interface | 17 | 3 |
+| P9999: EXTENDS/IMPLEMENTS/ABSTRACT clause | 7 | 0 |
+| `GVL_Math` undefined | 6 | 5 |
+| P4049 operator not defined for the operand types | 6 | 3 |
+| P2011 parent type not declared | 6 | 1 |
+| `LREAL_TO_STRING` undeclared | 5 | 0 |
+| P2007 duplicate type declaration | 3 | 3 |
+| array element receiver, `AT %I*` in a GVL, `FB_X(THIS)` (3 each) | 9 | 9 |
+
+Greedy order (fix what frees the most, repeat): pointer receiver 213, `GVL_Math`
+218, `ADSLOG_MSGTYPE_*` 222, interface method call 226, P2011 229, P4049 232, P2007
+235, then array receiver, `FB_X(THIS)`, `AT %I*` 244; about 12 fixes reach 248/294,
+then a long tail of single library types (`MC_*`, `AXIS_REF`, `ComBuffer`).
+Caveats: a syntax error hides all later errors in its file, so "alone" for the 20
+pointer-receiver files is a ceiling; P4012 was dropped from a file when it also has
+an unresolved type, syntax or missing-symbol error (heuristic); greedy is a
+ranking, not an optimal plan.
+
+**Interface method calls (P9999, 17 files, 314 call sites)** are deliberate, not a
+gap in the parser: `rule_method_call_declared.rs` reports "needs dynamic dispatch"
+for any call through an interface-typed variable. The design is our #1870
+(`specs/design/oop-dispatch.md` on branch `oop-dispatch-design`), open since
+2026-10; three questions to Garret (method-local instances, interface value from a
+`REFERENCE TO`, opt-in flag and run-time policy) have been unanswered since
+10-21 and 11-10. Corpus shape: every interface has at least two implementers (a real
+block plus a stub or mock; most mocks are in the test projects); `I_Nasmyth` and
+`I_Filter` have none.
+
+**Tier 1 measured on the corpus** (the "to measure" item of #1870): rule as in the
+doc (one concrete type reaches the variable, following assignments between
+interface variables), non-test projects only, regex approximation (`tier1.py` in the
+scratchpad). 284 of 314 call sites static, 29 "never assigned in visible code", 1
+unknown. **12 of the 17 files have every call static**; the other five are
+4 never-assigned and 1 library-prefixed type my parser does not resolve. Examples:
+`Comm : I_Comm` always `FB_Comm_MQTT_Influx` (its base `FB_Comm_MQTT` is the other
+implementer), `Telescope` always `FB_MonetTelescopeControl`, `Roof` always
+`FB_RoofControl`. Limits: bindings through `inst.Method(p := x)` and positional
+arguments are not parsed (so some "never assigned" may be assigned, and "static"
+could become dynamic); pointers, `REFERENCE TO` and expressions are not followed;
+the closed world is only what the compilation sees.
+
+**Gap in #1870:** `Dome`, `Nasmyth`, `Filter` and `MirrorCovers` in `FB_Comm_MQTT`
+are declared and never assigned anywhere in the corpus (the doc's optional
+component, pattern 3, guarded by `<> 0`). Calls through them are dead code but must
+still compile. The doc does not say what tier 1 does with a variable whose set of
+concrete types is empty.
+
 ## 2026-12-14 (late): focus on the non-test projects; method-call receivers
 
 Decision: concentrate on the eight non-test projects first (the `*Tests`
