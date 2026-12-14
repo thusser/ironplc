@@ -6,6 +6,48 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-14 (evening): variant B and what P4012 is
+
+**Variant B** (each project checked together with the in-corpus projects it
+references, transitively; own files scored), `main` + #2844 build:
+**234/493**, against 206 for variant A on the same build (`main` alone should be
+233, as on 2026-12-13; not run).
+
+| Project | Pass | | Project | Pass |
+|---|---|---|---|---|
+| AstroBROT | 22/22 | | MONETcommon | 17/33 |
+| AstroBROTTests | 0/18 | | MONETcommonTests | 11/51 |
+| BROTLib | 103/127 | | MONETNRuntime | 1/4 |
+| BROTLibTests | 14/63 | | MONETSRuntime | 1/5 |
+| HalfBROT | 33/41 | | MONETRoof | 1/5 |
+| HalfBROTTests | 3/15 | | MonetRoofTests | 1/5 |
+| IAG50cm | 15/57 | | | |
+| IAG50cmTests | 12/47 | | | |
+
+Files per code: P4012 134, P4088 104, P0002 65, P4007 45, P9999 39, P2008 30,
+P4017 26. P2008 drops from 133 (variant A) to 30. MONETcommon passes 17 here but
+20 alone; the three files that regress were not looked at.
+
+**P4012 ("Function block invocation is not a variable in scope") is a knock-on,
+not a bug of its own.** Variant A, 162 files, 7237 diagnostics:
+
+- Only 2 files have P4012 and nothing else. The others also have P2008 (119
+  files), P4088 (106), P4007 (53), P4017 (26) or P9999 (24).
+- 4284 diagnostics (101 files) are TcUnit calls (`TEST`, `TEST_FINISHED`,
+  `Assert*`); TcUnit is not bundled. 588 (46 files) are library-prefixed calls.
+  2365 (116 files) are calls on variables the file declares itself.
+- That last group comes from variables whose function block type does not
+  resolve. Checked in one file only: `FB_RefractionShift.TcPOU` declares
+  `fbHaDec2AltAz : FB_HADEC2ALTAZ`, which gets P2008 because the type lives in
+  AstroBROT and BROTLib alone does not see it. Not verified for the rest.
+- In variant B P4012 is still 134 files, mostly the TcUnit group.
+
+So the largest single blocker is TcUnit (P4088 `EXTENDS TcUnit.FB_TestSuite`
+plus the P4012 on `TEST`/`Assert*`), and the test projects are 199 of the 493
+files. Garret's design doc `specs/design/tcunit-support.md` (#2692) overlaps
+with our #2591. IronPLC still does not follow a reference to a sibling source
+project by itself (P6011 for AstroBROT); not asked of Garret yet.
+
 ## 2026-12-14 (later): XAE round 5; array bounds (#2844) and task files (#2815)
 
 XAE 4024.66 (tctool 0.4.1), probes in `xae-handover-round5.md`. Posted on
