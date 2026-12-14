@@ -211,24 +211,14 @@ impl<'a> Visitor<Infallible> for EnvironmentResolver<'a> {
         node.recurse_visit(self)
     }
 
-    fn visit_edge_var_decl(
-        &mut self,
-        node: &ironplc_dsl::common::EdgeVarDecl,
-    ) -> Result<Self::Value, Infallible> {
-        let result = self.symbol_env.insert(
-            &node.identifier,
-            SymbolKind::EdgeVariable,
-            &self.current_scope(),
-        );
-        self.record(result);
-        node.recurse_visit(self)
-    }
-
     fn visit_function_declaration(
         &mut self,
         node: &ironplc_dsl::common::FunctionDeclaration,
     ) -> Result<Self::Value, Infallible> {
-        self.declare_result_variable(node.as_scope_node(), &node.name, &node.return_type);
+        // A function without a return type has no result to assign.
+        if let Some(return_type) = &node.return_type {
+            self.declare_result_variable(node.as_scope_node(), &node.name, return_type);
+        }
 
         // Build function signature for function environment
         // (Functions are tracked in FunctionEnvironment, not SymbolEnvironment)
@@ -279,7 +269,7 @@ impl<'a> Visitor<Infallible> for EnvironmentResolver<'a> {
         }
 
         // Store return type as TypeName (resolve later during validation)
-        let return_type = Some(node.return_type.clone());
+        let return_type = node.return_type.clone();
 
         // A type, function block, program or configuration already holds
         // the name in the symbol environment: the function repeats it, and

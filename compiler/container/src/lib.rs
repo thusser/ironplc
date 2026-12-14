@@ -84,7 +84,10 @@ pub use id_types::{
 };
 pub use opcode::Opcode;
 pub use slot::Slot;
-pub use string_layout::{string_region_size, DEFAULT_STRING_MAX_LENGTH, STRING_HEADER_BYTES};
+pub use string_layout::{
+    string_region_size, StoredString, StringReadError, StringRef, DEFAULT_STRING_MAX_LENGTH,
+    STRING_HEADER_BYTES,
+};
 pub use task_type::TaskType;
 
 // std-only re-exports
@@ -102,14 +105,15 @@ pub use debug_format::{
 };
 #[cfg(feature = "std")]
 pub use debug_section::{
-    DebugSection, EnumDefEntry, FuncNameEntry, LineMapEntry, SourceFileEntry, StringLayoutEntry,
-    VarNameEntry, SOURCE_FILE_HASH_LEN,
+    DebugSection, EnumDefEntry, FuncNameEntry, LineMapEntry, ReadOnlyVarEntry, SourceFileEntry,
+    StringLayoutEntry, VarNameEntry, SOURCE_FILE_HASH_LEN,
 };
 #[cfg(feature = "std")]
 pub use task_table::{ProgramInstanceEntry, TaskEntry, TaskTable};
 #[cfg(feature = "std")]
 pub use type_section::{
     ArrayDescriptor, FbTypeDescriptor, FieldEntry, FieldType, TypeSection, UserFbDescriptor,
+    SLOT_BYTES,
 };
 #[cfg(feature = "std")]
 pub use verify::{verify_stack_balance, StackImbalance};
@@ -121,6 +125,12 @@ pub use verify_temp_bufs::{verify_temp_buffer_bound, TempBufferOverrun};
 mod spec_requirements {
     include!(concat!(env!("OUT_DIR"), "/spec_requirements.rs"));
 }
+#[cfg(test)]
+mod debug_section_bytes;
+#[cfg(test)]
+mod enum_values_tests;
+#[cfg(test)]
+mod read_only_vars_tests;
 #[cfg(test)]
 mod spec_conformance;
 #[cfg(test)]
