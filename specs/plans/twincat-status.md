@@ -6,6 +6,112 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-14 (late): focus on the non-test projects; method-call receivers
+
+Decision: concentrate on the eight non-test projects first (the `*Tests`
+projects wait; TcUnit below stays as a reference).
+
+**Non-test projects** (variant B, `main` + #2844): **193/294**. 101 files fail.
+
+| Code | Files | Only error in the file |
+|---|---|---|
+| P0002 syntax | 34 | 34 |
+| P4007 undefined variable | 33 | 11 |
+| P9999 not implemented | 25 | 5 |
+| P4012 | 25 | 0 |
+| P2008 | 17 | 1 |
+| P4017 | 13 | 5 |
+| P4049 | 6 | 3 |
+| P2011 | 6 | 0 |
+| P2007 | 3 | 3 |
+
+- **P0002 (34), by first error:** about 20 pointer derefs
+  (`pDome^.SetState(...)`, `pCover^`, `pPendant^`, all in the IAG50cm state
+  classes, plus `pDome^.fbComm.PublishLog(...)`); 3 array receivers
+  (`roofs[i].Close()`, `motors[i].Reset()`, `aipSlot[i].Reset()`); 3
+  `fbX : FB_X(THIS);` initializers (#2578); 3 `AT %I*` / `AT%Q*` in a GVL; 2
+  `PROPERTY PUBLIC` (#1884, our #2827); `VAR_IN_OUT CONSTANT` (`FB_Axis`);
+  `atonMoveTimeout[i](IN := ...)` (array element FB invocation); `fbRTC_EX2(EN :=
+  ...)` in `FB_AstroClock` (not looked at). No member chains: the 28
+  `rig.fbTel.Init()` files are all in test projects.
+- **Ceiling:** 193 + 34 = 227/294 if nothing hides behind the syntax errors.
+  Not verified; later errors will appear in some of those files.
+- **P4007:** `ADSLOG_MSGTYPE_*` (15 files, `ADSLOGSTR` family of `Tc2_System`),
+  `GVL_Math` (6), `MC_*` motion types, `TcIotMqttQos`, `E_ReadMode`.
+- **P4017:** `LREAL_TO_STRING` (5 files), `F_STRING`, `TO_USINT`, `TO_INT`,
+  `DWORD_TO_HEXSTR`, `LEN2`.
+- **P2008:** types from libraries IronPLC does not have: `ComBuffer`, `AXIS_REF`,
+  `FB_FormatString`, `FB_GetHostName`, `MC_*`.
+- **P9999 (25 files, 365 diagnostics):** which capabilities not looked at yet.
+
+**Method-call receivers (#1422, plan PR #2369).** The plan has no code yet
+(branch `plan-method-call-receivers`, three PRs: prefactor, core 1, core 2).
+It waits on two questions to Garret, asked again with these numbers on
+[#2369](https://github.com/ironplc/ironplc/pull/2369#issuecomment-7708505706):
+
+1. Is it acceptable to reject `p^.M()` when a derived block overrides `M` until
+   the dispatch design lands? (XAE: the override runs through a
+   `POINTER TO FB_Base`.) In the corpus the pointers are `POINTER TO
+   FB_DomeControl`, `FB_CoverControl`, `FB_PendantControl`; `SetState` is a
+   method of those three controllers, and nothing extends them, so the rule
+   would reject none of the blocking calls. Checked for `SetState` only, not for
+   the other deref calls.
+2. Should the prefactor build on #2811 (merged) or keep its own receiver change?
+
+`array-element-fb-call` has no commits of its own yet (same as main before the
+sync).
+
+## 2026-12-14 (night): TcUnit 1.3.1 source checked with IronPLC
+
+Design: `specs/design/tcunit-support.md` (#2692, Garret, status "proposed"). It
+compiles and runs TcUnit's own source unchanged; our shim issue #2591 is closed
+as superseded. Next phase is not designed (suggested order: make `check` pass,
+then `ironplcc test`, then the report).
+
+Cloned tag 1.3.1 (MIT, 12 MB) to `/home/husser/code/tcunit-src/TcUnit`, outside
+the repo. `ironplcc check --dialect twincat` on `TcUnit/TcUnit/TcUnit`, `main`
++ #2844 build: **216 errors**.
+
+| Cause | Errors |
+|---|---|
+| Unresolved types: `T_MaxString` (36), `TypeClass`, `TYPE_CLASS`, `FB_MemRingBuffer`, `BIT` (P2008 42, P2021 7, P2042 6, P2013 1) | 56 |
+| P2004 enumeration not declared (`IBaseLibrary.TypeClass.TYPE_*`) | 40 |
+| P4023 named argument not declared | 37 |
+| P2033 arithmetic on reference types (`FB_StreamBuffer`) | 32 |
+| P0002 syntax errors, 23 files | 23 |
+| Library or symbols missing (P6011 x4, `ADSLOGSTR`, `ST_ADSLogStringMessage`, `TwinCAT_SystemInfoVarList`, `GVL_Param_TcUnit`, `F_AnyToUnionValue`, ...) | about 15 |
+| Reference types (P2032 5, P4049 2, P4026 1), P4117 2, P4012 2, other | about 13 |
+
+**P4023 (37), checked.** Every one is a string function called with the
+TwinCAT/CODESYS parameter names: `LEN(STR := ..)` 11, `CONCAT(STR1, STR2)` 5,
+`LEFT(STR, SIZE)`, `RIGHT(STR, SIZE)`, `FIND(STR1, STR2)`, `DELETE(STR, LEN,
+POS)`. IronPLC's built-ins declare the IEC names (`IN`, `IN1`, `L`; seen in
+`intermediates/stdlib_function.rs`). Named arguments on these functions are
+legal in TwinCAT (TcUnit compiles there). Not tested in XAE: whether TwinCAT
+also accepts the IEC names. A probe is needed before changing the built-ins,
+and the change would be dialect-gated (ADR-0036).
+
+**P2004 (40), checked.** All are `IBaseLibrary.TypeClass.TYPE_BOOL`-style case
+labels in `F_AnyTypeClassToString` (41 errors in that file, 40 enumeration
+values plus one more), and `TypeClass` is also a field type elsewhere
+(`ST_AssertArrayResult`). `IBaseLibrary` is a library TcUnit references
+(`Base Interfaces`, not bundled; P6011), so the enum does not exist for
+IronPLC. This is a missing compatibility library plus a library prefix on an
+enumerated value (#2764, #2822), not an enum bug. A clean-room library needs the
+enum's members from public documentation, which has not been looked for.
+
+**P0002 (23).** Most that I read are a method call on a pointer or member
+receiver (`Table[i]^.AreAllTestsFinished()`, #1422), in core files (`TEST`,
+`TEST_FINISHED`, `RUN`, `FB_TestSuite`). I read the first lines only, not all
+23. These hide later errors, so the 216 will grow once they parse.
+
+**Suggested order (mine, not Garret's).** (1) method call on a complex receiver (#1422); (2) the
+missing libraries (`Base Interfaces`, `Tc2_Standard`, `SysFile`, `SysDir`,
+`T_MaxString`, `ADSLOGSTR`, `TwinCAT_SystemInfoVarList`); (3) TwinCAT string
+parameter names; (4) pointer arithmetic (P2033). Not yet looked at: the
+reference-type errors and the library parameters (`GVL_Param_TcUnit` P4007,
+P4117).
+
 ## 2026-12-14 (evening): variant B and what P4012 is
 
 **Variant B** (each project checked together with the in-corpus projects it
