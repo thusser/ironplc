@@ -138,6 +138,7 @@ pub trait Visitor<E> {
 
     dispatch!(SignedInteger);
     dispatch!(SignedIntegerRef);
+    dispatch!(ConstantRef);
 
     // 2.2.1
     dispatch!(IntegerLiteral);
@@ -301,6 +302,7 @@ pub trait Visitor<E> {
     dispatch!(GlobalVariableList);
 
     dispatch!(FunctionReturnType);
+    dispatch!(SubrangeReturnType);
 
     // 2.5.1
     dispatch!(FunctionDeclaration);

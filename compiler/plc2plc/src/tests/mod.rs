@@ -3,16 +3,21 @@
 //! feature area has its own file. Adding tests for a new feature area =
 //! a new file here plus one `mod` line.
 
+mod bit_type;
 mod common;
 
 mod adr;
+mod array_bound_expressions;
 mod array_of_array_initializers;
 mod array_of_structure_initializers;
+mod array_subrange_element;
 mod array_type_initializers;
 mod case;
 mod conditional_return;
 mod configuration_globals;
+mod constant_bounds;
 mod constant_initializers;
+mod constant_name_bounds;
 mod constant_name_initializers;
 mod continue_statement;
 mod corpus;
@@ -20,6 +25,7 @@ mod declarations;
 mod direct_address;
 mod dotted_enum_value;
 mod edge_inputs;
+mod enable_names;
 mod enum_value_expressions;
 mod enums;
 mod exit_return;
@@ -52,6 +58,7 @@ mod sfc_action_qualifiers;
 mod short_circuit;
 mod string_literals;
 mod struct_init_expressions;
+mod subrange_return_type;
 mod tc2_builtins_types;
 mod tc2_math_calls;
 mod tc2_utilities_calls;

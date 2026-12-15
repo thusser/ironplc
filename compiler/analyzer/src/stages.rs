@@ -18,16 +18,16 @@ use crate::{
     library_files::LibraryFiles,
     result::SemanticResult,
     rule_abstract_not_instantiated, rule_array_index_range, rule_array_initializer_length,
-    rule_array_initializer_type, rule_array_subscript_count, rule_array_subscript_operand,
-    rule_array_subscript_type, rule_assignment_aggregate_type_compat,
-    rule_bit_and_partial_access_range, rule_bit_shift_input_type, rule_call_input_type,
-    rule_case_label_type, rule_case_radix_label, rule_case_selector_type,
+    rule_array_initializer_type, rule_array_subrange_element_allowed, rule_array_subscript_count,
+    rule_array_subscript_operand, rule_array_subscript_type, rule_assignment_aggregate_type_compat,
+    rule_bit_and_partial_access_range, rule_bit_shift_input_type, rule_bit_type_placement,
+    rule_call_input_type, rule_case_label_type, rule_case_radix_label, rule_case_selector_type,
     rule_comparison_operand_type, rule_condition_type, rule_constant_not_written,
     rule_constant_range, rule_decl_struct_element_unique_names, rule_dotted_enum_value_allowed,
-    rule_edge_input_owner, rule_edge_input_type, rule_enum_base_type_allowed,
-    rule_enum_explicit_value_allowed, rule_enumeration_values_unique, rule_extends_base_declared,
-    rule_extends_field_duplicated, rule_for_control_type, rule_for_step_nonzero,
-    rule_function_block_call_unsupported, rule_function_block_invocation,
+    rule_edge_input_owner, rule_edge_input_type, rule_enable_variable_unsupported,
+    rule_enum_base_type_allowed, rule_enum_explicit_value_allowed, rule_enumeration_values_unique,
+    rule_extends_base_declared, rule_extends_field_duplicated, rule_for_control_type,
+    rule_for_step_nonzero, rule_function_block_call_unsupported, rule_function_block_invocation,
     rule_function_call_declared, rule_function_call_in_out_argument,
     rule_function_call_statement_allowed, rule_function_call_type_check,
     rule_function_call_without_result, rule_function_inputs_common_type,
@@ -41,12 +41,13 @@ use crate::{
     rule_range_limits, rule_real_literal_integer_position, rule_real_literal_range, rule_ref_to,
     rule_return_type_declared, rule_self_reference_context, rule_stdlib_type_redefinition,
     rule_string_encoding_compat, rule_string_length_range, rule_string_literal_char_range,
-    rule_struct_initializer_expression_allowed, rule_task_configuration, rule_task_names_unique,
-    rule_temporal_literal_range, rule_unary_plus_allowed, rule_unsupported_extension,
-    rule_use_declared_enumerated_value, rule_use_declared_field, rule_use_declared_symbolic_var,
-    rule_var_decl_const_initialized, rule_var_decl_const_not_fb,
-    rule_var_decl_global_const_requires_external_const, rule_var_decl_initializer_type_compat,
-    rule_var_external_matches_global, rule_var_temp_fb_instance_allowed,
+    rule_struct_initializer_expression_allowed, rule_subrange_return_type_allowed,
+    rule_task_configuration, rule_task_names_unique, rule_temporal_literal_range,
+    rule_unary_plus_allowed, rule_unsupported_extension, rule_use_declared_enumerated_value,
+    rule_use_declared_field, rule_use_declared_symbolic_var, rule_var_decl_const_initialized,
+    rule_var_decl_const_not_fb, rule_var_decl_global_const_requires_external_const,
+    rule_var_decl_initializer_type_compat, rule_var_external_matches_global,
+    rule_var_temp_fb_instance_allowed,
     semantic_context::SemanticContext,
     symbol_environment::{ScopeKind, SymbolEnvironment, SymbolKind},
     system_globals::SYSTEM_UPTIME_GLOBALS,
@@ -197,6 +198,7 @@ pub fn resolve_types(
     // Hard failures: these are foundational and all subsequent steps depend on them.
     let mut type_environment = TypeEnvironmentBuilder::new()
         .with_elementary_types()
+        .with_bit_type(options.allow_bit_type)
         .with_stdlib_function_blocks()
         .build()
         .map_err(|err| vec![err])?;
@@ -473,10 +475,12 @@ pub(crate) fn semantic(
         rule_abstract_not_instantiated::apply,
         rule_array_initializer_length::apply,
         rule_array_initializer_type::apply,
+        rule_array_subrange_element_allowed::apply,
         rule_assignment_aggregate_type_compat::apply,
         rule_decl_struct_element_unique_names::apply,
         rule_range_limits::apply,
         rule_real_literal_range::apply,
+        rule_enable_variable_unsupported::apply,
         rule_enum_base_type_allowed::apply,
         rule_enum_explicit_value_allowed::apply,
         rule_enumeration_values_unique::apply,
@@ -517,6 +521,7 @@ pub(crate) fn semantic(
         rule_string_literal_char_range::apply,
         rule_temporal_literal_range::apply,
         rule_struct_initializer_expression_allowed::apply,
+        rule_subrange_return_type_allowed::apply,
         rule_use_declared_enumerated_value::apply,
         rule_use_declared_field::apply,
         rule_use_declared_symbolic_var::apply,
@@ -540,6 +545,7 @@ pub(crate) fn semantic(
         rule_array_subscript_operand::apply,
         rule_array_subscript_type::apply,
         rule_bit_shift_input_type::apply,
+        rule_bit_type_placement::apply,
         rule_case_radix_label::apply,
         rule_call_input_type::apply,
         rule_case_selector_type::apply,
@@ -578,6 +584,9 @@ mod tests;
 
 #[cfg(test)]
 mod atan2_tests;
+
+#[cfg(test)]
+mod bit_type_tests;
 
 #[cfg(test)]
 mod const_undeclared_type_tests;

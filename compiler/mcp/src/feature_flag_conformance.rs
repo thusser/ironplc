@@ -485,6 +485,14 @@ const FLAG_FIXTURES: &[FlagFixture] = &[
         source: "FUNCTION F : INT\nVAR_INPUT\na : INT;\nEND_VAR\nF := a;\nEND_FUNCTION\nPROGRAM main\nVAR\nx : INT;\nEND_VAR\nF(x);\nEND_PROGRAM",
         project_files: &[],
     },
+    // A `BIT` structure member: `BIT` names no type (P2008) when the flag is
+    // off.
+    FlagFixture {
+        key: "allow_bit_type",
+        prereqs: &[],
+        source: "TYPE S : STRUCT b : BIT; END_STRUCT; END_TYPE\nPROGRAM main\nVAR\ns : S;\nEND_VAR\ns.b := TRUE;\nEND_PROGRAM",
+        project_files: &[],
+    },
     // `UNION ... END_UNION`: the keywords demote to identifiers when the
     // flag is off, so the declaration is a syntax error (P0002). No program
     // holds a union, so `check` does not lower it.
@@ -500,6 +508,20 @@ const FLAG_FIXTURES: &[FlagFixture] = &[
         key: "allow_function_without_return_type",
         prereqs: &[],
         source: "FUNCTION F\nVAR\nb : INT;\nEND_VAR\nb := 1;\nEND_FUNCTION",
+        project_files: &[],
+    },
+    // `ARRAY[..] OF UINT(1..10)`: rejected (P4116) when the flag is off.
+    FlagFixture {
+        key: "allow_array_subrange_element",
+        prereqs: &[],
+        source: "PROGRAM main\nVAR\na : ARRAY[1..3] OF UINT(1..10);\nEND_VAR\na[1] := 2;\nEND_PROGRAM",
+        project_files: &[],
+    },
+    // `FUNCTION F : UINT(0..10)`: rejected (P4118) when the flag is off.
+    FlagFixture {
+        key: "allow_subrange_return_type",
+        prereqs: &[],
+        source: "FUNCTION F : UINT(0..10)\nF := 1;\nEND_FUNCTION\nPROGRAM main\nVAR\nx : UINT;\nEND_VAR\nx := F();\nEND_PROGRAM",
         project_files: &[],
     },
     // `Type.value`: rejected (P4104) when the flag is off.

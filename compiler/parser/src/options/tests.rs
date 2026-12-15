@@ -193,6 +193,9 @@ fn codesys_dialect_enables_exactly_these_flags() {
             "allow_function_call_statement",
             "allow_union",
             "allow_function_without_return_type",
+            "allow_array_subrange_element",
+            "allow_subrange_return_type",
+            "allow_bit_type",
         ],
     );
 }
@@ -258,6 +261,9 @@ fn twincat_dialect_enables_exactly_these_flags() {
             "allow_function_call_statement",
             "allow_union",
             "allow_function_without_return_type",
+            "allow_array_subrange_element",
+            "allow_subrange_return_type",
+            "allow_bit_type",
         ],
     );
 }
@@ -576,4 +582,21 @@ fn from_dialect_when_dialect_then_atan2_only_in_ed3(
     #[case] expected: bool,
 ) {
     assert_eq!(expected, CompilerOptions::from_dialect(dialect).allow_atan2);
+}
+
+#[spec_test(REQ_BIT_parser_001)]
+#[rstest]
+#[case::ed2(Dialect::Iec61131_3Ed2, false)]
+#[case::ed3(Dialect::Iec61131_3Ed3, false)]
+#[case::rusty(Dialect::Rusty, false)]
+#[case::codesys(Dialect::Codesys, true)]
+#[case::twincat(Dialect::TwinCat, true)]
+fn from_dialect_when_dialect_then_bit_type_only_in_codesys_and_twincat(
+    #[case] dialect: Dialect,
+    #[case] expected: bool,
+) {
+    assert_eq!(
+        expected,
+        CompilerOptions::from_dialect(dialect).allow_bit_type
+    );
 }

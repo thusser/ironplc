@@ -190,7 +190,10 @@ below is built on them.
   - Interfaces, properties, and `REFERENCE TO` with `REF=`.
   - `FB_init` with extra inputs, `{attribute 'call_after_init'}`, `VAR_INST`, and
     access specifiers.
-  - Arrays and subranges sized by library parameters.
+  - Arrays and subranges sized by library parameters, an array whose
+    element type is a subrange written in place, a TwinCAT extension that
+    `--allow-array-subrange-element` enables, and a subrange written in place
+    as a method's return type, which `--allow-subrange-return-type` enables.
   - `{attribute 'qualified_only'}` and `{attribute 'pack_mode'}`.
   - Library prefixes that run through a library's own references, such as
     `SysFile.SysTypes.RTS_IEC_RESULT` and `SysDir.CmpErrors.Errors.ERR_OK`.
@@ -332,7 +335,7 @@ embedded targets, does not offer the test command or the host services it uses:
 simulated time, messages on standard output and, later, storage.
 
 The no-std VM itself does not change. Its caller already passes in each round's
-time (`run_round`'s `uptime_us`, which the VM's documentation says the caller
+time (`run_round`'s `uptime`, which the VM's documentation says the caller
 may simulate). The caller also supplies the clock that times tasks for the
 watchdog. Host services are supplied by the std host the same way, and the std
 host is where the test command's logic lives.

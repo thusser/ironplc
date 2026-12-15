@@ -223,6 +223,16 @@ END_CONFIGURATION"
     verbatim,
     CompilerOptions::default
 )]
+#[case::array_bound_expression(
+    "TYPE A : ARRAY[N - 1·..·N + 1·,·0·..·N·] OF INT; END_TYPE",
+    verbatim,
+    CompilerOptions::default
+)]
+#[case::subrange_bound_through_gvl(
+    "TYPE T : UINT(1·..·GVL·.·cLimit); END_TYPE",
+    verbatim,
+    CompilerOptions::default
+)]
 #[case::string_length("TYPE S : STRING·[·10·]; END_TYPE", verbatim, CompilerOptions::default)]
 #[case::array_element_string_length(
     "TYPE A : ARRAY[0..3] OF STRING·[·10·]; END_TYPE",
@@ -233,6 +243,11 @@ END_CONFIGURATION"
     "TYPE A : ARRAY[0..3] OF STRING·(·10·); END_TYPE",
     verbatim,
     opts_with_paren_string_length
+)]
+#[case::array_element_subrange(
+    "TYPE A : ARRAY[0..3] OF UINT·(·1·..·10·); END_TYPE",
+    verbatim,
+    CompilerOptions::default
 )]
 #[case::enumeration_values(
     "TYPE E : (·RED·,·GREEN·); END_TYPE",

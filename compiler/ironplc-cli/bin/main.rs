@@ -114,7 +114,8 @@ struct FileArgs {
     #[arg(long)]
     allow_top_level_var_global: bool,
 
-    /// Allow constant references in type parameters (e.g., STRING[MY_CONST]).
+    /// Allow constant references in type parameters (e.g., STRING[MY_CONST])
+    /// and constant expressions as array bounds (e.g., ARRAY[0..N - 1]).
     /// This is an extension not part of the IEC 61131-3 standard.
     #[arg(long)]
     allow_constant_type_params: bool,
@@ -387,6 +388,22 @@ struct FileArgs {
     #[arg(long)]
     allow_function_without_return_type: bool,
 
+    /// Allow a subrange spelled in place as the element type of an array
+    /// (e.g. `ARRAY[1..3] OF UINT(1..10)`). This is a dialect extension not
+    /// part of IEC 61131-3, which names the element type.
+    #[arg(long)]
+    allow_array_subrange_element: bool,
+    /// Allow the BIT data type, a one-bit Boolean for structure and function
+    /// block members. This is a dialect extension not part of IEC 61131-3.
+    #[arg(long)]
+    allow_bit_type: bool,
+
+    /// Allow a subrange spelled in place as the return type of a function,
+    /// method or property (`METHOD M : UINT(0..100)`). This is a dialect
+    /// extension not part of the IEC 61131-3 standard.
+    #[arg(long)]
+    allow_subrange_return_type: bool,
+
     /// Allow a general (non-constant) expression as the value in a
     /// structured/call-style initializer's `name := value` pairs (e.g.
     /// `tonDelta : TON := (PT := pDevice^.Delta);`). This is a dialect
@@ -419,9 +436,11 @@ struct FileArgs {
     #[arg(long)]
     allow_continue: bool,
 
-    /// Allow the keywords ON, STEP, R_EDGE and F_EDGE as names of variables
-    /// and enumeration members (e.g. `(Off, On)`). IEC 61131-3 reserves its
-    /// keywords, so this is a dialect extension.
+    /// Allow the keywords ON, STEP, R_EDGE, F_EDGE, EN and ENO as names of
+    /// variables and enumeration members (e.g. `(Off, On)`). IEC 61131-3
+    /// reserves its keywords, so this is a dialect extension. Without it, EN
+    /// and ENO are names only as the enable input and output of a function
+    /// or function block.
     #[arg(long)]
     allow_keywords_as_names: bool,
 
@@ -525,6 +544,9 @@ impl FileArgs {
         options.allow_function_call_statement |= self.allow_function_call_statement;
         options.allow_union |= self.allow_union;
         options.allow_function_without_return_type |= self.allow_function_without_return_type;
+        options.allow_array_subrange_element |= self.allow_array_subrange_element;
+        options.allow_subrange_return_type |= self.allow_subrange_return_type;
+        options.allow_bit_type |= self.allow_bit_type;
         options.allow_struct_initializer_expressions |= self.allow_struct_initializer_expressions;
         options.allow_fb_inheritance |= self.allow_fb_inheritance;
         options.allow_enum_explicit_values |= self.allow_enum_explicit_values;

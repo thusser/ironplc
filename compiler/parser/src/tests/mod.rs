@@ -5,10 +5,13 @@
 
 mod common;
 
+mod array_bound_expressions;
 mod array_of_array_initializers;
 mod array_of_structure_initializers;
+mod array_subrange_element;
 mod arrays;
 mod base_body_call;
+mod bit_type;
 mod case;
 mod comments_and_errors;
 mod conditional_return;
@@ -22,6 +25,8 @@ mod direct_address;
 mod dotted_enum_value;
 mod duration;
 mod edge_inputs;
+mod elementary_type_spans;
+mod enable_names;
 mod enum_value_expressions;
 mod enums;
 mod expression_spans;
@@ -30,6 +35,7 @@ mod fb_member_order;
 mod function_calls;
 mod function_without_return_type;
 mod global_initializers;
+mod gvl_constant_bounds;
 mod inline_subrange;
 mod interfaces;
 mod keyword_identifiers;

@@ -19,7 +19,8 @@
 ``--allow-constant-type-params``
    Allow constant references in type parameters such as array bounds and
    string lengths (e.g., ``ARRAY[1..MY_CONST] OF INT`` or
-   ``STRING[MY_CONST]``). See :doc:`/reference/language/data-types/derived/array-types`.
+   ``STRING[MY_CONST]``), and constant expressions as array bounds (e.g.,
+   ``ARRAY[0..MY_CONST - 1] OF INT``). See :doc:`/reference/language/data-types/derived/array-types`.
    This is an extension, not part of the IEC 61131-3 standard.
 
 ``--allow-empty-var-blocks``
@@ -350,6 +351,34 @@
    the declaration produces :doc:`P4114 </reference/compiler/problems/P4114>`.
    Enabled by ``--dialect=codesys`` and ``--dialect=twincat``.
 
+``--allow-array-subrange-element``
+   Allow the element type of an :doc:`array
+   </reference/language/data-types/derived/array-types>` to be a subrange
+   written in place, such as ``ARRAY[1..3] OF UINT(1..10)``. IEC 61131-3
+   gives an array's element type by name. Without this flag such an element
+   type produces :doc:`P4116 </reference/compiler/problems/P4116>`. A subrange
+   written in place as a variable's own type (``n : UINT(0..10)``) is
+   standard syntax and is always allowed.
+   Enabled by ``--dialect=codesys`` and ``--dialect=twincat``.
+
+``--allow-subrange-return-type``
+   Allow a subrange spelled in place as the return type of a function, method
+   or property, such as ``METHOD GetOrder : UINT(0..100)``. The result is a
+   value of that subrange, as if the subrange had been declared as a named
+   type and returned by name, which is the only form IEC 61131-3 allows.
+   Without this flag the return type produces
+   :doc:`P4118 </reference/compiler/problems/P4118>`. Enabled by
+   ``--dialect=codesys`` and ``--dialect=twincat``.
+
+``--allow-bit-type``
+   Allow the :doc:`BIT </reference/language/data-types/elementary/bit>` data
+   type, a one-bit Boolean, as the type of a structure or union member or of a
+   function block's variable. With this flag ``BIT`` is a keyword; without it,
+   ``BIT`` is an ordinary name and a program may declare a type or a variable
+   with it. ``BIT`` used anywhere else produces
+   :doc:`P2050 </reference/compiler/problems/P2050>`. Enabled by
+   ``--dialect=codesys`` and ``--dialect=twincat``.
+
 ``--allow-enum-explicit-values``
    Allow a member of an :doc:`enumeration
    </reference/language/data-types/derived/enumerated-types>` declaration to
@@ -385,13 +414,19 @@
    variable may be named ``continue``.
 
 ``--allow-keywords-as-names``
-   Allow the keywords ``ON``, ``STEP``, ``R_EDGE`` and ``F_EDGE`` as names of
-   variables and enumeration members, as in ``TYPE M : (Off, On); END_TYPE``
-   or ``VAR_INPUT step : DINT; END_VAR``. IEC 61131-3 reserves its keywords
-   for their own use, while other toolchains do not reserve these four.
+   Allow the keywords ``ON``, ``STEP``, ``R_EDGE``, ``F_EDGE``, ``EN`` and
+   ``ENO`` as names of variables and enumeration members, as in
+   ``TYPE M : (Off, On); END_TYPE`` or ``VAR_INPUT step : DINT; END_VAR``.
+   IEC 61131-3 reserves its keywords for their own use, while other
+   toolchains do not reserve these six.
    Each keyword keeps its keyword role in the same program
-   (``RESOURCE r ON PLC``, an ``R_EDGE`` input). Without this flag such a
-   name produces :doc:`P4095 </reference/compiler/problems/P4095>`.
+   (``RESOURCE r ON PLC``, an ``R_EDGE`` input). Without this flag, a name
+   from the first four produces
+   :doc:`P4095 </reference/compiler/problems/P4095>`. ``EN`` and ``ENO``
+   are then names only where the standard uses them: as the enable input and
+   output that a function or function block declares, in its body, as a
+   call's ``EN :=`` and ``ENO =>`` arguments, and as ``instance.ENO``.
+   Anywhere else they are a syntax error.
 
 ``--allow-conditional-return``
    Allow :doc:`RETURN(condition) </reference/language/structured-text/return>`,

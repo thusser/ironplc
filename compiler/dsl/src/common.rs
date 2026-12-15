@@ -389,14 +389,59 @@ impl IntegerRef {
 #[derive(Clone, Debug, PartialEq, Recurse)]
 pub enum SignedIntegerRef {
     Literal(SignedInteger),
-    Constant(Id),
+    /// Boxed, as a name through a GVL makes it larger than a literal, and a
+    /// subrange spelled in place as an array's element type holds two.
+    Constant(Box<ConstantRef>),
+    /// A constant expression such as `N - 1`, accepted only as an array
+    /// bound. An extension under the same flag as `Constant`, evaluated to a
+    /// `Literal` before the type environment is built.
+    Expression(Box<Expr>),
 }
 
 impl SignedIntegerRef {
     pub fn as_signed_integer(&self) -> Option<&SignedInteger> {
         match self {
             SignedIntegerRef::Literal(si) => Some(si),
-            SignedIntegerRef::Constant(_) => None,
+            SignedIntegerRef::Constant(_) | SignedIntegerRef::Expression(_) => None,
+        }
+    }
+}
+
+/// The name of a constant used where an integer literal is expected.
+///
+/// A constant that a TwinCAT global variable list (GVL) declares is reached
+/// through the GVL's name (`GVL.cLimit`), so the reference carries that
+/// name too when it has one (see [`GlobalVariableList`]).
+#[derive(Clone, Debug, PartialEq, Recurse)]
+pub struct ConstantRef {
+    /// The name of the GVL that declares the constant, or `None` for a
+    /// constant reached by its name alone.
+    pub list: Option<Id>,
+    /// The constant's name.
+    pub name: Id,
+}
+
+impl ConstantRef {
+    /// A reference to a constant by its name alone.
+    pub fn bare(name: Id) -> Self {
+        ConstantRef { list: None, name }
+    }
+}
+
+impl Located for ConstantRef {
+    fn span(&self) -> SourceSpan {
+        match &self.list {
+            Some(list) => SourceSpan::join2(list, &self.name),
+            None => self.name.span(),
+        }
+    }
+}
+
+impl Display for ConstantRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.list {
+            Some(list) => write!(f, "{list}.{}", self.name),
+            None => write!(f, "{}", self.name),
         }
     }
 }
@@ -899,6 +944,10 @@ pub enum ElementaryTypeName {
     DWORD,
     LWORD,
     WSTRING,
+    /// The CODESYS/TwinCAT one-bit Boolean (`allow_bit_type`). It is a type
+    /// of its own, not an alias of `BOOL`, and matches no generic type but
+    /// `ANY`.
+    BIT,
 }
 
 /// Type family for widening classification. See ADR-0031.
@@ -938,6 +987,7 @@ impl ElementaryTypeName {
             ElementaryTypeName::DWORD => Id::from("DWORD"),
             ElementaryTypeName::LWORD => Id::from("LWORD"),
             ElementaryTypeName::WSTRING => Id::from("WSTRING"),
+            ElementaryTypeName::BIT => Id::from("BIT"),
         }
     }
 
@@ -1116,6 +1166,7 @@ impl From<ElementaryTypeName> for Id {
             ElementaryTypeName::DWORD => Id::from("DWORD"),
             ElementaryTypeName::LWORD => Id::from("LWORD"),
             ElementaryTypeName::WSTRING => Id::from("WSTRING"),
+            ElementaryTypeName::BIT => Id::from("BIT"),
         }
     }
 }
@@ -1148,6 +1199,7 @@ impl From<ElementaryTypeName> for TypeName {
             ElementaryTypeName::DWORD => TypeName::from("DWORD"),
             ElementaryTypeName::LWORD => TypeName::from("LWORD"),
             ElementaryTypeName::WSTRING => TypeName::from("WSTRING"),
+            ElementaryTypeName::BIT => TypeName::from("BIT"),
         }
     }
 }
@@ -1181,6 +1233,10 @@ impl TryFrom<&Id> for ElementaryTypeName {
             "dword" => Ok(ElementaryTypeName::DWORD),
             "lword" => Ok(ElementaryTypeName::LWORD),
             "wstring" => Ok(ElementaryTypeName::WSTRING),
+            // `BIT` is a type only under `allow_bit_type`; without the flag the
+            // type environment does not register it, and a program may name a
+            // type of its own `BIT`.
+            "bit" => Ok(ElementaryTypeName::BIT),
             _ => Err(()),
         }
     }
@@ -1358,7 +1414,9 @@ impl GenericTypeName {
         match self {
             GenericTypeName::Any => true,
             GenericTypeName::AnyDerived => false, // Elementary types are not derived
-            GenericTypeName::AnyElementary => true,
+            // `BIT` is a CODESYS/TwinCAT type outside the standard's
+            // generic hierarchy; only `ANY` takes it.
+            GenericTypeName::AnyElementary => *elementary != ElementaryTypeName::BIT,
             GenericTypeName::AnyMagnitude => {
                 matches!(
                     elementary,
@@ -1577,11 +1635,13 @@ impl ReferenceTarget {
 
     /// The named type the target is spelled from: the type itself, the
     /// element type of an inline array, or the named type a reference
-    /// spelled in place ends in (`INT` for `REF_TO REF_TO INT`).
-    pub fn innermost_type_name(&self) -> TypeName {
+    /// spelled in place ends in (`INT` for `REF_TO REF_TO INT`). `None`
+    /// when that element type has no name (see
+    /// [`ArrayElementType::named_type`]).
+    pub fn innermost_type_name(&self) -> Option<TypeName> {
         match self {
-            ReferenceTarget::Named(tn) => tn.clone(),
-            ReferenceTarget::Array(subranges) => subranges.type_name.to_type_name(),
+            ReferenceTarget::Named(tn) => Some(tn.clone()),
+            ReferenceTarget::Array(subranges) => subranges.type_name.named_type(),
             ReferenceTarget::Reference(spec) => spec.target.innermost_type_name(),
         }
     }
@@ -2110,8 +2170,9 @@ impl ArraySpecificationKind {
 
 /// The element type of an array declaration.
 ///
-/// Distinguishes between named types (e.g. `INT`, `MY_TYPE`) and sized string
-/// types (e.g. `STRING[10]`, `WSTRING[100]`). Modeled after [`FunctionReturnType`].
+/// Distinguishes between named types (e.g. `INT`, `MY_TYPE`), sized string
+/// types (e.g. `STRING[10]`, `WSTRING[100]`) and subrange types spelled in
+/// place (e.g. `UINT(1..10)`). Modeled after [`FunctionReturnType`].
 #[derive(Clone, Debug, PartialEq, Recurse)]
 pub enum ArrayElementType {
     /// A named type (elementary or derived), e.g. `INT`, `REAL`, `MY_TYPE`.
@@ -2120,18 +2181,25 @@ pub enum ArrayElementType {
     String(StringSpecification),
     /// `WSTRING` with optional length, e.g. `WSTRING[100]`.
     WString(StringSpecification),
+    /// A subrange type spelled in place, e.g. `UINT(1..10)`. A dialect
+    /// extension: IEC 61131-3 names the element type.
+    Subrange(SubrangeSpecification),
 }
 
 impl ArrayElementType {
-    /// Returns the type name suitable for type resolution.
+    /// The name of the type the element type is looked up by, or `None`
+    /// when the element type has no name of its own.
     ///
-    /// For `Named`, returns the inner `TypeName`.
-    /// For `String`/`WString`, returns `TypeName::from("STRING")` or `TypeName::from("WSTRING")`.
-    pub fn to_type_name(&self) -> TypeName {
+    /// For `Named`, the inner `TypeName`. For `String`/`WString`,
+    /// `STRING` or `WSTRING`: a sized string is looked up by the name of
+    /// the elementary string type. A subrange spelled in place is an
+    /// anonymous type, so it has none.
+    pub fn named_type(&self) -> Option<TypeName> {
         match self {
-            ArrayElementType::Named(tn) => tn.clone(),
-            ArrayElementType::String(_) => TypeName::from("STRING"),
-            ArrayElementType::WString(_) => TypeName::from("WSTRING"),
+            ArrayElementType::Named(tn) => Some(tn.clone()),
+            ArrayElementType::String(_) => Some(TypeName::from("STRING")),
+            ArrayElementType::WString(_) => Some(TypeName::from("WSTRING")),
+            ArrayElementType::Subrange(_) => None,
         }
     }
 }
@@ -3147,6 +3215,49 @@ pub enum FunctionReturnType {
     String(StringSpecification),
     /// `WSTRING` with optional length, e.g. `WSTRING[100]`.
     WString(StringSpecification),
+    /// A subrange spelled in place, e.g. `UINT(0..100)` (extension, gated
+    /// by `--allow-subrange-return-type`). A named subrange is a `Named`
+    /// return type.
+    Subrange(SubrangeReturnType),
+}
+
+/// A subrange spelled in place as the return type of a function, method or
+/// property, e.g. the `UINT(0..100)` of `METHOD M : UINT(0..100)`.
+///
+/// The type has no name, so like a variable declared `x : UINT(0..100)` it
+/// is a type of its own, entered in the type environment by the analyzer,
+/// which records its id here.
+#[derive(Clone, Debug, Recurse, Located)]
+pub struct SubrangeReturnType {
+    pub spec: SubrangeSpecificationKind,
+    /// The id of the anonymous subrange type, set by the analyzer. `None`
+    /// before then or when the type could not be resolved. Left out of
+    /// `PartialEq`: it is derived from `spec`, as `VarDecl::type_id` is.
+    #[recurse(ignore)]
+    pub type_id: Option<TypeId>,
+    /// Where the type is written, from its type name to its `)`. Left out of
+    /// `PartialEq`, so a test can build the node without knowing where it is
+    /// written.
+    #[located(position)]
+    pub span: SourceSpan,
+}
+
+impl SubrangeReturnType {
+    /// A subrange return type, written at `span`, that the analyzer has not
+    /// resolved yet.
+    pub fn new(spec: SubrangeSpecificationKind, span: SourceSpan) -> Self {
+        Self {
+            spec,
+            type_id: None,
+            span,
+        }
+    }
+}
+
+impl PartialEq for SubrangeReturnType {
+    fn eq(&self, other: &Self) -> bool {
+        self.spec == other.spec
+    }
 }
 
 impl FunctionReturnType {
@@ -3154,11 +3265,17 @@ impl FunctionReturnType {
     ///
     /// For `Named`, returns the inner `TypeName`.
     /// For `String`/`WString`, returns `TypeName::from("STRING")` or `TypeName::from("WSTRING")`.
+    /// For an inline `Subrange`, returns the base type it restricts, the
+    /// type a subrange value is operated at.
     pub fn to_type_name(&self) -> TypeName {
         match self {
             FunctionReturnType::Named(tn) => tn.clone(),
             FunctionReturnType::String(_) => TypeName::from("STRING"),
             FunctionReturnType::WString(_) => TypeName::from("WSTRING"),
+            FunctionReturnType::Subrange(subrange) => match &subrange.spec {
+                SpecificationKind::Named(tn) => tn.clone(),
+                SpecificationKind::Inline(spec) => spec.type_name.clone().into(),
+            },
         }
     }
 }
@@ -4090,7 +4207,7 @@ mod tests {
 
     #[test]
     fn as_signed_integer_when_constant_then_returns_none() {
-        let sir = SignedIntegerRef::Constant(Id::from("MY_CONST"));
+        let sir = SignedIntegerRef::Constant(Box::new(ConstantRef::bare(Id::from("MY_CONST"))));
         assert!(sir.as_signed_integer().is_none());
     }
 

@@ -359,7 +359,7 @@ define_compiler_options! {
     [Rusty, Codesys, TwinCat],
     allow_top_level_var_global,
 
-    "Allow constant references in type parameters (e.g. STRING[MY_CONST])",
+    "Allow constant references in type parameters (e.g. STRING[MY_CONST]) and constant expressions as array bounds",
     "--allow-constant-type-params",
     [Rusty, Codesys, TwinCat],
     allow_constant_type_params,
@@ -519,7 +519,7 @@ define_compiler_options! {
     [Rusty, Codesys, TwinCat],
     allow_enum_base_type,
 
-    "Allow the keywords ON, STEP, R_EDGE and F_EDGE as names of variables and enumeration members",
+    "Allow the keywords ON, STEP, R_EDGE, F_EDGE, EN and ENO as names of variables and enumeration members",
     "--allow-keywords-as-names",
     [Rusty, Codesys, TwinCat],
     allow_keywords_as_names,
@@ -612,6 +612,21 @@ define_compiler_options! {
     "--allow-function-without-return-type",
     [Codesys, TwinCat],
     allow_function_without_return_type,
+
+    "Allow a subrange spelled in place as the element type of an array, e.g. ARRAY[1..3] OF UINT(1..10)",
+    "--allow-array-subrange-element",
+    [Codesys, TwinCat],
+    allow_array_subrange_element,
+
+    "Allow a subrange spelled in place as the return type of a FUNCTION, METHOD or PROPERTY, e.g. METHOD M : UINT(0..100)",
+    "--allow-subrange-return-type",
+    [Codesys, TwinCat],
+    allow_subrange_return_type,
+
+    "Allow the BIT data type for structure and function block members (one-bit Boolean)",
+    "--allow-bit-type",
+    [Codesys, TwinCat],
+    allow_bit_type,
 
     policies {
         "What STRING_TO_<numeric> treats as convertible when the string has non-numeric characters",
