@@ -6,6 +6,47 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-15 (later): `GVL_Math` (#2710) and P2007 investigated
+
+Both are real IronPLC gaps, not corpus problems (non-test projects, variant B).
+
+**`GVL_Math` P4007 (6 files, 5 with no other error)** is Garret's open #2710 (and
+#2718 for the bare-name form). Reproduced in a minimal project (scratchpad
+`gvl/`): a function block reading `GVL_Math.d2r` gives P4007 for a plain
+`VAR_GLOBAL`, a `CONSTANT` list, and with or without `{attribute 'qualified_only'}`,
+so the attribute and the declaration contents do not matter. The five files are
+`F_Azimuthvelocity`, `F_Elevationvelocity`, `F_Derotatorvelocity`,
+`F_DerotatorPosition2` and `FB_PointingModelForward` (BROTLib), which read the
+constants `d2r`, `r2d` and `Omega`. `GVL_IO` and `GVL_Safety` follow once their
+`AT %I*` syntax errors are fixed.
+
+Cause from the code: a `.TcGVL` is a `GlobalVariableList`, a scope named after the
+list. In a body the head of `GVL_Math.d2r` goes through `visit_named_variable` in
+`rule_use_declared_symbolic_var.rs` to `SymbolEnvironment::resolve_variable`, which
+answers for variables only, so a list is `Undeclared` and the rule reports P4007.
+Garret's constant passes (`xform_fold_initializer_expressions`,
+`xform_resolve_constant_expressions`) keep their own tables of each list's
+constants, which is why initializers and bounds work. Lowering ignores lists
+(`execution_model.rs:104`: no storage until a body can use one).
+
+Proposal posted on #2710 (two PRs): (1) accept a list name as the head of a
+structured variable when the list declares the field, keeping the rule that a POU
+variable with the list's name hides it; (2) type `GVL.x` with its declaration's type.
+Storage in the VM is left out; the constants-only case could later be folded into the
+expression, as bounds are. Not checked: how `variable_type::type_id` treats a head
+that is not a variable, and whether another visitor also rejects the head. Asked
+Garret whether he is working on it and whether step 1 belongs in `resolve_variable`
+or only in the rule: [comment](https://github.com/ironplc/ironplc/issues/2710#issuecomment-7730614849),
+[proposal](https://github.com/ironplc/ironplc/issues/2710#issuecomment-7730671896).
+
+**P2007 duplicate type declaration (3 files, MONETcommon)** is a name clash across
+projects: `E_CommandDecision`, `E_CommandRejectReason` and `ST_CommandState` are
+declared in both MONETcommon and `BROTLib/Telescope/Command/`. Variant A (the
+project alone) has no error; it appears only when both are checked together
+(variant B). TwinCAT keeps them apart through each library's own namespace.
+IronPLC merges every project's types into one flat namespace, so this is the
+"sibling projects need namespacing" gap of the 11-15 entry, not a small fix.
+
 ## 2026-12-15: synced to `main` @ `5d2316e24` (0.260.0); corpus 207/493 (A), 235/493 (B)
 
 Fast-forwarded local `main` and merged it into `twincat-dev` (21 commits, no
