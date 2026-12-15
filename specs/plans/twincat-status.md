@@ -6,6 +6,41 @@ resume from a different machine. This branch (`twincat-dev` on
 work in one place -- individual pieces get merged into `main` separately via
 PRs, but `twincat-dev` should always reflect everything, landed or not.
 
+## 2026-12-15: synced to `main` @ `5d2316e24` (0.260.0); corpus 207/493 (A), 235/493 (B)
+
+Fast-forwarded local `main` and merged it into `twincat-dev` (21 commits, no
+conflicts; `twincat-dev` differs from `main` only by this document). Release
+build only; `cargo test` and `just` not run.
+
+- **Merged upstream since 12-14** (all Garret's): array element types (#2842,
+  #2843), constant expressions as array bounds (#2844; `**` now reports P4117, so it
+  matches the XAE result of round 5, though it parses as an expression), a GVL's
+  constant in an array or subrange bound (#2852, which is #2712), the BIT type
+  (#2837), type name spans (#2835), `EN`/`ENO` as names (#2845), a subrange as a
+  return type (#2853), a constant's name as a string length (#2855), rejecting an
+  instance initializer that sets a constant (#2860), VM `run_task`,
+  `execute_task` and `Duration` times (#2839 to #2841), starting values through
+  instances (#2859), and variables through `ironplc-vm-variables` (#2861).
+- **Open, Garret's:** #2862, the prefactor for #1422 (a method call's receiver
+  becomes a restricted variable path: head plus `Field`/`Subscript`/`Deref` steps;
+  behaviour-preserving, the parser still writes only the two old forms). It is the
+  prefactor of our #2369 plan, now revised on his branch
+  `claude/plan-method-call-receivers` (`d63f52a21`). "Core change PR 1" (parse and
+  analyze any receiver) follows. Not read in detail. Branches `gvl-qualified-bounds`
+  and `fix/init-through-instances` also appeared.
+- **No reply yet** to our comments on #2369 (the two questions), #1870, #2815.
+
+| Build | Variant A | Variant B | Non-test (B) |
+|---|---|---|---|
+| `main` @ `88f84170f` | 205/493 | 233/493 (not run) | 193/294 (with #2844: 193) |
+| + #2844 | 206/493 | 234/493 | 193/294 |
+| `main` @ `5d2316e24` | **207/493** | **235/493** | **194/294** |
+
+- P0002 files (A): 67 → 64. The non-test syntax-only failures: 34 → 33.
+- Largest codes (files, A): P4012 162, P2008 133, P4088 119, P4007 78, P0002 64.
+- Nothing else moved: the VM and variables merges do not touch the corpus, and the
+  method-call receiver change is not in `main` yet.
+
 ## 2026-12-14 (late, 2): non-test blockers ranked; interface calls and tier 1
 
 **Ranking** (non-test, variant B, `main` + #2844, 101 failing files; causes per
